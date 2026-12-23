@@ -1,46 +1,446 @@
-const headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
-const reply = (statusCode, body) => ({ statusCode, headers, body: JSON.stringify(body) });
-const env = () => ({ url: (process.env.SUPABASE_URL || '').replace(/\/$/, ''), anon: process.env.SUPABASE_ANON_KEY || '', service: process.env.SUPABASE_SERVICE_ROLE_KEY || '', site: (process.env.URL || process.env.DEPLOY_PRIME_URL || 'https://aeroseva.netlify.app').replace(/\/$/, '') });
-async function sb(path, key, options={}) { const {url}=env(); const r=await fetch(`${url}${path}`,{...options,headers:{apikey:key,Authorization:`Bearer ${options.token || key}`,'Content-Type':'application/json',...(options.headers||{})}}); const text=await r.text(); let data={};try{data=text?JSON.parse(text):{}}catch{data={message:text}} if(!r.ok) throw new Error(data.msg||data.message||data.error_description||data.error||`Supabase request failed (${r.status})`);return data; }
-function adminAllowed(email){const configured=(process.env.ADMIN_EMAILS||'aeroseva2026@gmail.com').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);return configured.includes(String(email||'').toLowerCase());}
-async function currentUser(token){const {url,anon}=env();const r=await fetch(`${url}/auth/v1/user`,{headers:{apikey:anon,Authorization:`Bearer ${token}`}});const u=await r.json().catch(()=>({}));if(!r.ok||!u.email||!adminAllowed(u.email))throw new Error('Admin access denied. Please use your authorized admin account.');return u;}
-exports.handler=async(event)=>{
- if(event.httpMethod==='OPTIONS')return {statusCode:204,headers,body:''};
- try{
-  const {url,anon,service,site}=env();if(!url||!anon||!service)return reply(500,{error:'Backend configuration missing. Check existing Netlify Supabase environment variables.'});
-  const action=event.queryStringParameters?.action||'';let body={};try{body=event.body?JSON.parse(event.body):{}}catch{return reply(400,{error:'Invalid request body.'});}
-  if(action==='track'&&event.httpMethod==='GET'){
-   const bill=(event.queryStringParameters?.bill||'').trim();if(!bill)return reply(400,{error:'Enter a bill number.'});
-   const rows=await sb(`/rest/v1/shipment_mappings?select=bill_no,carrier,awb&bill_no=eq.${encodeURIComponent(bill)}&limit=1`,service);
-   return reply(200,{mapping:rows[0]||null});
+
+const HEADERS = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff"
+};
+
+const reply = (statusCode, data) => ({
+  statusCode,
+  headers: HEADERS,
+  body: JSON.stringify(data)
+});
+
+const clean = (value, max = 300) =>
+  String(value ?? "").trim().slice(0, max);
+
+function config() {
+  return {
+    url: (process.env.SUPABASE_URL || "").replace(/\/+$/, ""),
+    serviceKey: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+    anonKey: process.env.SUPABASE_ANON_KEY || ""
+  };
+}
+
+function approvedEmail(email) {
+  const allowed = (process.env.ADMIN_EMAILS || "")
+    .split(",")
+    .map(x => x.trim().toLowerCase())
+    .filter(Boolean);
+
+  return allowed.includes(String(email || "").trim().toLowerCase());
+}
+
+async function database(path, method = "GET", body, prefer) {
+  const { url, serviceKey } = config();
+
+  if (!url || !serviceKey) {
+    throw new Error(
+      "Netlify configuration missing: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY."
+    );
   }
-  if(action==='login'&&event.httpMethod==='POST'){
-   const user=await sb('/auth/v1/token?grant_type=password',anon,{method:'POST',body:JSON.stringify({email:body.email,password:body.password})});
-   if(!adminAllowed(user.user?.email))return reply(403,{error:'This account is not authorized as an Aero Seva admin.'});
-   return reply(200,{access_token:user.access_token,token_type:user.token_type});
+
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    "Content-Type": "application/json"
+  };
+
+  if (prefer) headers.Prefer = prefer;
+
+  const response = await fetch(`${url}/rest/v1/${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+
+  const raw = await response.text();
+  let data = null;
+
+  try {
+    data = raw ? JSON.parse(raw) : null;
+  } catch {
+    throw new Error("Supabase returned an unreadable response.");
   }
-  if(action==='recovery'&&event.httpMethod==='POST'){
-   const email=String(body.email||'').trim().toLowerCase();if(!adminAllowed(email))return reply(200,{message:'If this email is registered, a recovery email will be sent.'});
-   await sb(`/auth/v1/recover?redirect_to=${encodeURIComponent(`${site}/admin/`)}`,anon,{method:'POST',body:JSON.stringify({email})});return reply(200,{message:'Recovery email requested.'});
+
+  if (!response.ok) {
+    throw new Error(
+      data?.message ||
+      data?.details ||
+      data?.hint ||
+      `Database request failed (${response.status}).`
+    );
   }
-  if(action==='update-password'&&event.httpMethod==='POST'){
-   const token=(event.headers.authorization||event.headers.Authorization||'').replace(/^Bearer\s+/i,'');if(!token)return reply(401,{error:'Recovery session missing. Open the latest recovery email link.'});
-   const u=await currentUser(token);if(!adminAllowed(u.email))return reply(403,{error:'Admin access denied.'});
-   await sb('/auth/v1/user',anon,{method:'PUT',token,body:JSON.stringify({password:body.password})});return reply(200,{message:'Password updated.'});
+
+  return data;
+}
+
+async function authRequest(path, method, payload) {
+  const { url, anonKey } = config();
+
+  if (!url || !anonKey) {
+    throw new Error(
+      "Supabase Auth configuration missing. Check SUPABASE_URL and SUPABASE_ANON_KEY in Netlify."
+    );
   }
-  const token=(event.headers.authorization||event.headers.Authorization||'').replace(/^Bearer\s+/i,'');if(!token)return reply(401,{error:'Please sign in again.'});await currentUser(token);
-  if(action==='list'&&event.httpMethod==='GET'){
-   const rows=await sb('/rest/v1/shipment_mappings?select=id,bill_no,carrier,awb,updated_at&order=updated_at.desc',service);return reply(200,{mappings:rows});
+
+  const response = await fetch(`${url}/auth/v1/${path}`, {
+    method,
+    headers: {
+      apikey: anonKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(
+      data.msg ||
+      data.message ||
+      data.error_description ||
+      data.error ||
+      "Authentication failed. Check email and password."
+    );
   }
-  if(action==='save'&&event.httpMethod==='POST'){
-   const bill=String(body.bill_no||'').trim(),carrier=String(body.carrier||'').trim(),awb=String(body.awb||'').trim();if(!bill||!carrier||!awb)return reply(400,{error:'Bill number, service provider and AWB are all required.'});
-   const row={bill_no:bill,carrier,awb,updated_at:new Date().toISOString()};let path='/rest/v1/shipment_mappings';let method='POST';let prefer='return=representation';
-   if(body.id){path+=`?id=eq.${encodeURIComponent(body.id)}`;method='PATCH';}else{path+='?on_conflict=bill_no';prefer='resolution=merge-duplicates,return=representation';}
-   const saved=await sb(path,service,{method,body:JSON.stringify(row),headers:{Prefer:prefer}});return reply(200,{mapping:saved[0]||null});
+
+  return data;
+}
+
+function bearerToken(event) {
+  const headers = event.headers || {};
+  const value = headers.authorization || headers.Authorization || "";
+  return value.replace(/^Bearer\s+/i, "").trim();
+}
+
+async function verifyAdmin(event) {
+  const token = bearerToken(event);
+
+  if (!token) {
+    throw new Error("Admin session missing. Please sign in again.");
   }
-  if(action==='delete'&&event.httpMethod==='POST'){
-   if(!body.id)return reply(400,{error:'Mapping ID is required.'});await sb(`/rest/v1/shipment_mappings?id=eq.${encodeURIComponent(body.id)}`,service,{method:'DELETE'});return reply(200,{deleted:true});
+
+  const { url, anonKey } = config();
+
+  if (!url || !anonKey) {
+    throw new Error("Supabase Auth configuration is incomplete.");
   }
-  return reply(404,{error:'Unknown API action.'});
- }catch(err){return reply(400,{error:err.message||'Something went wrong.'});}
+
+  const response = await fetch(`${url}/auth/v1/user`, {
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${token}`
+    }
+  });
+
+  const user = await response.json().catch(() => ({}));
+
+  if (!response.ok || !user.email) {
+    throw new Error("Your login session has expired. Please sign in again.");
+  }
+
+  if (!approvedEmail(user.email)) {
+    throw new Error("This email is not approved for Aero Seva admin access.");
+  }
+
+  return user;
+}
+
+exports.handler = async event => {
+  if (event.httpMethod === "OPTIONS") {
+    return {
+      statusCode: 204,
+      headers: {
+        ...HEADERS,
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS"
+      },
+      body: ""
+    };
+  }
+
+  try {
+    const query = event.queryStringParameters || {};
+    const action = query.action || "";
+    let body = {};
+
+    if (event.body) {
+      try {
+        body = JSON.parse(event.body);
+      } catch {
+        return reply(400, {
+          ok: false,
+          message: "Invalid request data."
+        });
+      }
+    }
+
+    // ADMIN LOGIN
+    if (action === "login" && event.httpMethod === "POST") {
+      const email = clean(body.email, 200).toLowerCase();
+      const password = String(body.password || "");
+
+      if (!email || !password) {
+        return reply(400, {
+          ok: false,
+          message: "Enter your admin email and password."
+        });
+      }
+
+      if (!approvedEmail(email)) {
+        return reply(403, {
+          ok: false,
+          message: "This email is not approved in Netlify ADMIN_EMAILS."
+        });
+      }
+
+      const result = await authRequest(
+        "token?grant_type=password",
+        "POST",
+        { email, password }
+      );
+
+      return reply(200, {
+        ok: true,
+        session: {
+          access_token: result.access_token,
+          refresh_token: result.refresh_token,
+          expires_at: result.expires_at
+        }
+      });
+    }
+
+    // ADMIN SIGN UP
+    if (action === "signup" && event.httpMethod === "POST") {
+      const email = clean(body.email, 200).toLowerCase();
+      const password = String(body.password || "");
+
+      if (!approvedEmail(email)) {
+        return reply(403, {
+          ok: false,
+          message: "This email is not approved for Aero Seva admin access."
+        });
+      }
+
+      if (password.length < 8) {
+        return reply(400, {
+          ok: false,
+          message: "Password must contain at least 8 characters."
+        });
+      }
+
+      const redirect = clean(body.redirectTo, 500);
+      const path = "signup" +
+        (redirect ? `?redirect_to=${encodeURIComponent(redirect)}` : "");
+
+      await authRequest(path, "POST", { email, password });
+
+      return reply(200, {
+        ok: true,
+        message: "Account request submitted. Check your email if confirmation is enabled."
+      });
+    }
+
+    // FORGOT PASSWORD
+    if (action === "forgot-password" && event.httpMethod === "POST") {
+      const email = clean(body.email, 200).toLowerCase();
+
+      if (!approvedEmail(email)) {
+        return reply(200, {
+          ok: true,
+          message: "If this approved email has an account, a recovery email will be sent."
+        });
+      }
+
+      const redirect = clean(body.redirectTo, 500);
+      const path = "recover" +
+        (redirect ? `?redirect_to=${encodeURIComponent(redirect)}` : "");
+
+      await authRequest(path, "POST", { email });
+
+      return reply(200, {
+        ok: true,
+        message: "If this email has an account, a secure recovery link has been sent."
+      });
+    }
+
+    // UPDATE PASSWORD
+    if (action === "update-password" && event.httpMethod === "POST") {
+      const password = String(body.password || "");
+
+      if (password.length < 8) {
+        return reply(400, {
+          ok: false,
+          message: "Password must contain at least 8 characters."
+        });
+      }
+
+      await verifyAdmin(event);
+
+      const { url, anonKey } = config();
+      const token = bearerToken(event);
+
+      const response = await fetch(`${url}/auth/v1/user`, {
+        method: "PUT",
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ password })
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          result.message ||
+          result.msg ||
+          "Could not update the password."
+        );
+      }
+
+      return reply(200, { ok: true });
+    }
+
+    // CUSTOMER TRACKING LOOKUP
+    // Uses the existing public.shipments table.
+    if (action === "track" && event.httpMethod === "GET") {
+      const bill = clean(query.bill, 60);
+
+      if (!bill) {
+        return reply(400, {
+          ok: false,
+          message: "Enter your Aero Seva bill number."
+        });
+      }
+
+      const filter = encodeURIComponent(bill);
+
+      const rows = await database(
+        `shipments?bill_no=eq.${filter}&select=bill_no,carrier,awb,status,location,updated_at&limit=1`
+      );
+
+      if (!rows || !rows.length) {
+        return reply(404, {
+          ok: false,
+          message: "No tracking mapping found for this Aero Seva bill number. Please check the number or contact Aero Seva."
+        });
+      }
+
+      const shipment = rows[0];
+
+      return reply(200, {
+        ok: true,
+        mapping: {
+          bill_no: shipment.bill_no,
+          carrier: shipment.carrier,
+          awb: shipment.awb,
+          status: shipment.status,
+          location: shipment.location,
+          updated_at: shipment.updated_at
+        },
+        live_tracking: false,
+        message: "Courier partner and tracking number found."
+      });
+    }
+
+    // ALL ADMIN ACTIONS REQUIRE A VERIFIED ADMIN SESSION
+    if (action.startsWith("admin-")) {
+      await verifyAdmin(event);
+
+      // LIST MAPPINGS
+      if (action === "admin-mappings" && event.httpMethod === "GET") {
+        const mappings = await database(
+          "shipments?select=id,bill_no,carrier,awb,created_at,updated_at&order=created_at.desc&limit=1000"
+        );
+
+        return reply(200, {
+          ok: true,
+          mappings: mappings || []
+        });
+      }
+
+      // SAVE OR EDIT MAPPING
+      if (action === "admin-save-mapping" && event.httpMethod === "POST") {
+        const record = {
+          bill_no: clean(body.bill_no, 60),
+          carrier: clean(body.carrier, 40),
+          awb: clean(body.awb, 120),
+          updated_at: new Date().toISOString()
+        };
+
+        if (!record.bill_no || !record.carrier || !record.awb) {
+          return reply(400, {
+            ok: false,
+            message: "Bill number, courier partner and AWB number are required."
+          });
+        }
+
+        let rows;
+
+        if (body.id) {
+          rows = await database(
+            `shipments?id=eq.${encodeURIComponent(clean(body.id, 80))}`,
+            "PATCH",
+            record,
+            "return=representation"
+          );
+
+          if (!rows || !rows.length) {
+            return reply(404, {
+              ok: false,
+              message: "Mapping not found. Refresh the page and try again."
+            });
+          }
+        } else {
+          rows = await database(
+            "shipments?on_conflict=bill_no",
+            "POST",
+            record,
+            "resolution=merge-duplicates,return=representation"
+          );
+        }
+
+        return reply(200, {
+          ok: true,
+          mapping: rows?.[0] || record
+        });
+      }
+
+      // DELETE MAPPING
+      if (action === "admin-delete-mapping" && event.httpMethod === "POST") {
+        const id = clean(body.id, 80);
+
+        if (!id) {
+          return reply(400, {
+            ok: false,
+            message: "Mapping ID is missing."
+          });
+        }
+
+        await database(
+          `shipments?id=eq.${encodeURIComponent(id)}`,
+          "DELETE",
+          undefined,
+          "return=minimal"
+        );
+
+        return reply(200, { ok: true });
+      }
+    }
+
+    return reply(404, {
+      ok: false,
+      message: "Requested Aero Seva service was not found."
+    });
+
+  } catch (error) {
+    return reply(500, {
+      ok: false,
+      message: error.message || "Unexpected server error."
+    });
+  }
 };
