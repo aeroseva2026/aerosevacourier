@@ -1,18 +1,349 @@
+
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#071b3a"><meta name="description" content="Aero Seva International Courier & Cargo — Your Parcel... Our Priority...">
-<title>Aero Seva | International Courier & Cargo</title><link rel="stylesheet" href="assets/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Aero Seva secure tracking mapping admin">
+  <title>Aero Seva | Admin</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/style.css">
 </head>
-<body>
-<header class="site-header"><a class="brand" href="/"><img src="assets/images/logo.png" alt="Aero Seva logo" onerror="this.style.display='none'"><span><b>AERO SEVA</b><small>INTERNATIONAL COURIER &amp; CARGO</small></span></a><a class="admin-link" href="/admin/">Admin Login</a></header>
-<main>
-<section class="hero"><div class="hero-copy"><span class="eyebrow">INTERNATIONAL COURIER &amp; CARGO</span><h1>પરદેશ પાર્સલ સેવા</h1><h2>Your Parcel... Our Priority...</h2><p>Reliable international courier and cargo services with convenient pickup and packaging support.</p><div class="service-pills"><span>Free Pickup</span><span>Free Packaging</span><span>Door to Door Service</span></div><a class="primary-link" href="#track">Track Your Parcel <span>→</span></a></div><div class="hero-art"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="parcel">✈<strong>AS</strong><small>WORLDWIDE DELIVERY</small></div><span class="art-caption">150+ COUNTRIES</span></div></section>
-<section class="track-section" id="track"><div class="section-heading"><span class="eyebrow">SHIPMENT TRACKING</span><h2>Track your parcel</h2><p>Enter your Aero Seva bill number to view its courier mapping.</p></div><form id="trackForm" class="track-form"><label for="billNo">Aero Seva Bill Number</label><div class="track-input-row"><input id="billNo" name="billNo" required maxlength="80" placeholder="Enter your bill number"><button class="primary-btn" type="submit">Track Parcel</button></div></form><div id="trackResult" class="result" aria-live="polite"></div></section>
-<section class="features"><article><span>01</span><h3>International Courier</h3><p>Courier and cargo solutions for destinations around the world.</p></article><article><span>02</span><h3>Free Pickup</h3><p>Convenient pickup support from your location.</p></article><article><span>03</span><h3>Free Packaging</h3><p>Packaging assistance to help prepare your parcel for dispatch.</p></article></section>
-<section class="partners"><span class="eyebrow">OUR COURIER PARTNERS</span><div><b>UPS</b><b>FedEx</b><b>DHL</b><b>Astha</b></div></section>
+
+<body class="admin-body">
+
+<header class="admin-top">
+  <a class="brand" href="../">
+    <img src="../assets/logo.webp" alt="Aero Seva logo">
+    <span>
+      <b>AERO SEVA</b>
+      <small>TRACKING MAPPING ADMIN</small>
+    </span>
+  </a>
+
+  <div class="admin-top-actions">
+    <a class="top-site-link" href="../">View Website</a>
+    <a class="top-track-link" href="../#track">Customer Tracking</a>
+  </div>
+</header>
+
+<main class="admin-wrap">
+
+  <!-- LOGIN AND ACCOUNT AREA -->
+  <section id="authArea" class="auth-layout">
+
+    <div class="auth-intro">
+      <span class="eyebrow">AERO SEVA OPERATIONS</span>
+      <h1>One bill number.<br><em>One tracking link.</em></h1>
+      <p>
+        Map your Aero Seva bill number to the courier's actual
+        tracking number. No manual location or status updates required.
+      </p>
+
+      <div class="auth-benefits">
+        <span>✓ Save bill number and AWB mapping</span>
+        <span>✓ UPS · FedEx · DHL · Astha</span>
+        <span>✓ Customer tracking on Aero Seva</span>
+      </div>
+    </div>
+
+    <!-- LOGIN -->
+    <section class="admin-login" id="loginPanel">
+      <span class="eyebrow">SECURE ADMIN ACCESS</span>
+      <h2>Welcome back</h2>
+      <p>Sign in to manage tracking mappings.</p>
+
+      <form id="loginForm">
+        <label for="email">Admin email</label>
+        <input
+          id="email"
+          type="email"
+          autocomplete="username"
+          required
+          placeholder="Enter your admin email"
+        >
+
+        <label for="password">Password</label>
+        <input
+          id="password"
+          type="password"
+          autocomplete="current-password"
+          required
+          placeholder="Enter your password"
+        >
+
+        <button class="btn primary full" type="submit">
+          Sign In to Admin →
+        </button>
+      </form>
+
+      <p id="loginMsg" class="form-message" aria-live="polite"></p>
+
+      <div class="auth-links">
+        <button type="button" class="link-button" data-show="forgotPanel">
+          Forgot password?
+        </button>
+        <button type="button" class="link-button" data-show="signupPanel">
+          Create admin account
+        </button>
+      </div>
+    </section>
+
+    <!-- SIGN UP -->
+    <section class="admin-login auth-secondary" id="signupPanel" hidden>
+      <span class="eyebrow">AUTHORIZED USERS ONLY</span>
+      <h2>Create admin account</h2>
+      <p>Only approved email addresses can register.</p>
+
+      <form id="signupForm">
+        <label for="signupEmail">Admin email</label>
+        <input id="signupEmail" type="email" required autocomplete="email">
+
+        <label for="signupPassword">Create password</label>
+        <input
+          id="signupPassword"
+          type="password"
+          required
+          minlength="8"
+          autocomplete="new-password"
+        >
+
+        <button class="btn primary full" type="submit">
+          Create Account
+        </button>
+      </form>
+
+      <p id="signupMsg" class="form-message" aria-live="polite"></p>
+
+      <div class="auth-links">
+        <button type="button" class="link-button" data-show="loginPanel">
+          Back to sign in
+        </button>
+        <button type="button" class="link-button" data-show="forgotPanel">
+          Forgot password?
+        </button>
+      </div>
+    </section>
+
+    <!-- FORGOT PASSWORD -->
+    <section class="admin-login auth-secondary" id="forgotPanel" hidden>
+      <span class="eyebrow">ACCOUNT RECOVERY</span>
+      <h2>Reset your password</h2>
+      <p>Enter your approved admin email.</p>
+
+      <form id="forgotForm">
+        <label for="forgotEmail">Admin email</label>
+        <input id="forgotEmail" type="email" required autocomplete="email">
+
+        <button class="btn primary full" type="submit">
+          Send Recovery Link
+        </button>
+      </form>
+
+      <p id="forgotMsg" class="form-message" aria-live="polite"></p>
+
+      <div class="auth-links">
+        <button type="button" class="link-button" data-show="loginPanel">
+          Back to sign in
+        </button>
+        <button type="button" class="link-button" data-show="signupPanel">
+          Create admin account
+        </button>
+      </div>
+    </section>
+
+    <!-- PASSWORD RECOVERY -->
+    <section class="admin-login auth-secondary" id="recoveryPanel" hidden>
+      <span class="eyebrow">SECURE PASSWORD UPDATE</span>
+      <h2>Choose a new password</h2>
+
+      <form id="recoveryForm">
+        <label for="newPassword">New password</label>
+        <input id="newPassword" type="password" required minlength="8">
+
+        <label for="confirmPassword">Confirm new password</label>
+        <input id="confirmPassword" type="password" required minlength="8">
+
+        <button class="btn primary full" type="submit">
+          Update Password
+        </button>
+      </form>
+
+      <p id="recoveryMsg" class="form-message" aria-live="polite"></p>
+    </section>
+
+  </section>
+
+  <!-- ADMIN DASHBOARD -->
+  <section id="dashboard" hidden>
+
+    <div class="admin-heading">
+      <div>
+        <span class="eyebrow">OPERATIONS DASHBOARD</span>
+        <h1>Tracking Mapping</h1>
+        <p>
+          Save only the Aero Seva bill number, courier partner
+          and actual courier AWB.
+        </p>
+      </div>
+
+      <button id="logoutBtn" class="btn ghost" type="button">
+        Sign out
+      </button>
+    </div>
+
+    <div class="admin-stats">
+      <div>
+        <small>Total mappings</small>
+        <b id="totalCount">—</b>
+      </div>
+      <div>
+        <small>Courier partners</small>
+        <b>4+</b>
+      </div>
+      <div>
+        <small>Manual status updates</small>
+        <b>Not required</b>
+      </div>
+    </div>
+
+    <div class="tracking-priority">
+      <b>Simple mapping workflow</b>
+      <span>
+        1. Enter Aero Seva Bill Number →
+        2. Select courier partner →
+        3. Enter actual AWB →
+        4. Save Mapping.
+      </span>
+      <a href="../#track">Open customer tracking page ↗</a>
+    </div>
+
+    <div class="admin-grid">
+
+      <!-- ADD / EDIT MAPPING -->
+      <section class="panel">
+        <h2 id="formTitle">＋ Add tracking mapping</h2>
+
+        <form id="mappingForm">
+          <input type="hidden" id="mappingId">
+
+          <label for="bill">Aero Seva Bill Number *</label>
+          <input
+            id="bill"
+            required
+            maxlength="60"
+            placeholder="e.g. 156331"
+          >
+
+          <label for="carrier">Courier Partner *</label>
+          <select id="carrier" required>
+            <option value="">Select courier partner</option>
+            <option>UPS</option>
+            <option>FedEx</option>
+            <option>DHL</option>
+            <option>Astha</option>
+            <option>India Post</option>
+            <option>Speed Post</option>
+            <option>Other</option>
+          </select>
+
+          <label for="awb">Actual Courier Tracking Number / AWB *</label>
+          <input
+            id="awb"
+            required
+            maxlength="120"
+            placeholder="Enter courier tracking number"
+          >
+
+          <div class="two">
+            <button class="btn primary" type="submit">
+              Save Mapping
+            </button>
+            <button type="button" id="clearBtn" class="btn ghost">
+              Clear
+            </button>
+          </div>
+
+          <p id="formMsg" class="form-message" aria-live="polite"></p>
+        </form>
+
+        <div class="api-note">
+          <b>Live tracking API</b>
+          <p>
+            This admin saves the courier partner and AWB.
+            Automatic live courier scans require the official
+            carrier API connection.
+          </p>
+        </div>
+      </section>
+
+      <!-- HOW IT WORKS -->
+      <section class="panel">
+        <h2>How customer tracking works</h2>
+        <p class="panel-intro">
+          Customers enter only their Aero Seva Bill Number.
+        </p>
+
+        <div class="auth-benefits">
+          <span>✓ Finds the saved courier mapping</span>
+          <span>✓ Shows courier partner and AWB</span>
+          <span>✓ No manual status updates required</span>
+        </div>
+
+        <a class="btn ghost full" href="../#track">
+          Preview customer tracking page ↗
+        </a>
+      </section>
+
+    </div>
+
+    <!-- SAVED MAPPINGS -->
+    <section class="panel shipment-list">
+      <div class="list-head">
+        <div>
+          <h2>Saved mappings</h2>
+          <p class="panel-intro">
+            Search, edit or delete a bill-to-AWB mapping.
+          </p>
+        </div>
+
+        <button id="refreshBtn" class="btn ghost" type="button">
+          ↻ Refresh
+        </button>
+      </div>
+
+      <input
+        id="mappingSearch"
+        class="table-search"
+        type="search"
+        placeholder="Search bill number, courier partner or AWB"
+      >
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Aero Seva Bill No.</th>
+              <th>Courier Partner</th>
+              <th>Actual AWB / Tracking No.</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+
+          <tbody id="mappingRows">
+            <tr>
+              <td colspan="4">Loading mappings...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </section>
 </main>
-<footer><div><b>AERO SEVA INTERNATIONAL COURIER &amp; CARGO</b><p>Your Parcel... Our Priority...</p></div><div><a href="tel:+919998242335">+91 99982 42335</a><a href="tel:+919998242336">+91 99982 42336</a><a href="mailto:aeroseva2026@gmail.com">aeroseva2026@gmail.com</a></div><small>Main Office: Nikol, Ahmedabad · Branch: Vadodara</small></footer>
-<script src="assets/site.js" defer></script>
-</body></html>
+
+<script src="../assets/admin.js"></script>
+</body>
+</html>
