@@ -1,0 +1,2 @@
+Place your exact original Aero Seva circular logo image here named logo.png.
+To preserve the official logo unchanged, copy the original file from your existing GitHub repository's assets/images folder and name it logo.png. The website already references this path. Do not use a recreated or AI-generated logo.

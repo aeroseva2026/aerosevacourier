@@ -1,0 +1,10 @@
+Current release: mapping-only.
+Required existing Netlify variables:
+- SUPABASE_URL
+- SUPABASE_ANON_KEY
+- SUPABASE_SERVICE_ROLE_KEY
+Optional:
+- ADMIN_EMAILS (comma-separated allowlist; default aeroseva2026@gmail.com)
+- URL (normally supplied by Netlify)
+The service role key is used only in the Netlify function and must never be exposed to the browser.
+Carrier live tracking is intentionally not implemented until carrier/aggregator API credentials are provided.
