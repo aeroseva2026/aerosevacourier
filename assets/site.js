@@ -1,16 +1,121 @@
-(() => {
- const form=document.getElementById('trackForm'); if(!form)return;
- const result=document.getElementById('trackResult');
- form.addEventListener('submit',async e=>{e.preventDefault();const bill=document.getElementById('billNo').value.trim();if(!bill)return;
- result.className='result loading';result.textContent='Searching your bill number…';
- try{const r=await fetch(`${window.AERO_CONFIG?.apiBase||'/.netlify/functions/api'}?action=track&bill=${encodeURIComponent(bill)}`);const data=await r.json();
- if(!r.ok)throw new Error(data.error||'Unable to search right now.');
- if(!data.mapping){result.className='result empty';result.textContent='No courier mapping found for this bill number. Please check the number or contact Aero Seva.';return;}
- const m=data.mapping;result.className='result success';result.replaceChildren();
- const title=document.createElement('h3');title.textContent='Courier mapping found';result.append(title);
- const grid=document.createElement('div');grid.className='result-grid';
- [['Aero Seva Bill Number',m.bill_no],['Service Provider',m.carrier],['AWB / Tracking Number',m.awb]].forEach(([k,v])=>{const box=document.createElement('div');const label=document.createElement('small');label.textContent=k;const value=document.createElement('b');value.textContent=v;box.append(label,value);grid.append(box)});result.append(grid);
- const note=document.createElement('p');note.textContent='Live courier status is not displayed here yet. This page currently confirms the courier partner and AWB mapped by Aero Seva.';result.append(note);
- }catch(err){result.className='result error';result.textContent=err.message||'Something went wrong. Please try again.';}
- });
-})();
+
+const year = document.getElementById("year");
+if (year) {
+  year.textContent = new Date().getFullYear();
+}
+
+const menuButton = document.getElementById("menuBtn");
+const navLinks = document.getElementById("navLinks");
+
+if (menuButton && navLinks) {
+  menuButton.addEventListener("click", () => {
+    navLinks.classList.toggle("open");
+  });
+}
+
+const form = document.getElementById("trackForm");
+const output = document.getElementById("trackResult");
+
+if (form && output) {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    const bill = document.getElementById("billNo").value.trim();
+
+    if (!bill) {
+      output.textContent = "Please enter your Aero Seva bill number.";
+      return;
+    }
+
+    output.innerHTML =
+      '<div class="hint">Searching your Aero Seva bill number...</div>';
+
+    try {
+      const response = await fetch(
+        "/.netlify/functions/api?action=track&bill=" +
+        encodeURIComponent(bill),
+        { method: "GET", cache: "no-store" }
+      );
+
+      const raw = await response.text();
+      let result;
+
+      try {
+        result = raw ? JSON.parse(raw) : {};
+      } catch {
+        throw new Error(
+          "Tracking service returned an invalid response. Please try again later."
+        );
+      }
+
+      if (!response.ok || !result.ok) {
+        throw new Error(
+          result.message || "No mapping found. Please contact Aero Seva."
+        );
+      }
+
+      const mapping = result.mapping || {};
+
+      output.innerHTML = `
+        <div class="result-card">
+          <div class="result-top">
+            <div>
+              <small class="hint">AERO SEVA BILL NUMBER</small>
+              <h3>${escapeHTML(mapping.bill_no)}</h3>
+              <p class="hint">
+                Courier Partner:
+                <b>${escapeHTML(mapping.carrier)}</b>
+              </p>
+            </div>
+            <span class="pill">Mapping Found</span>
+          </div>
+
+          <div class="tracking-awb">
+            <small class="hint">COURIER TRACKING NUMBER / AWB</small>
+            <h3>${escapeHTML(mapping.awb)}</h3>
+          </div>
+
+          <div class="timeline">
+            <div class="event">
+              <b>Courier tracking is linked</b>
+              <p>
+                Your Aero Seva bill number is successfully linked
+                to the courier tracking number.
+              </p>
+              <small>
+                Live courier scan updates will appear after the
+                official carrier API connection is activated.
+              </small>
+            </div>
+          </div>
+
+          <p class="tracking-notice">
+            Your shipment mapping is available. For assistance,
+            call +91 9998242335 or +91 9998242336.
+          </p>
+        </div>
+      `;
+
+    } catch (error) {
+      output.innerHTML = `
+        <div class="result-card">
+          <b>Tracking information unavailable</b>
+          <p class="hint">
+            ${escapeHTML(error.message)}
+            For assistance call +91 9998242335 / +91 9998242336.
+          </p>
+        </div>
+      `;
+    }
+  });
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character]);
+}
