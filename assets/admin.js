@@ -1,436 +1,522 @@
 
-const $ = id => document.getElementById(id);
+/* Aero Seva Courier Admin - mapping-only panel.
+   Compatible with Aero Seva Courier admin/index.html
+*/
+(() => {
+  'use strict';
 
-let session = null;
-let mappings = [];
+  const $ = (id) => document.getElementById(id);
+  const apiBase = (window.AERO_CONFIG && window.AERO_CONFIG.apiBase)
+    ? String(window.AERO_CONFIG.apiBase).replace(/\/$/, '')
+    : '/.netlify/functions/api';
 
-const authArea = $("authArea");
-const dashboard = $("dashboard");
+  const authCard = $('authCard');
+  const dashboard = $('dashboard');
+  const loginForm = $('loginForm');
+  const recoveryForm = $('recoveryForm');
+  const forgotBtn = $('forgotBtn');
+  const authMessage = $('authMessage');
+  const mappingForm = $('mappingForm');
+  const mappingList = $('mappingList');
 
-const authPanels = [
-  "loginPanel",
-  "signupPanel",
-  "forgotPanel",
-  "recoveryPanel"
-];
+  const required = [
+    authCard, dashboard, loginForm, recoveryForm, forgotBtn,
+    authMessage, mappingForm, mappingList, $('email'), $('password'),
+    $('newPassword'), $('logoutBtn'), $('mappingId'), $('mapBill'),
+    $('mapCarrier'), $('mapAwb'), $('formTitle'), $('formMessage'),
+    $('clearBtn'), $('searchMappings'), $('recordCount')
+  ];
 
-function showPanel(id) {
-  authPanels.forEach(panel => {
-    $(panel).hidden = panel !== id;
-  });
-  authArea.hidden = false;
-}
-
-function setMessage(id, message, kind = "") {
-  const element = $(id);
-  element.textContent = message;
-  element.className = "form-message " + kind;
-}
-
-async function request(action, method = "POST", body = {}, token = "") {
-  const response = await fetch(
-    "/.netlify/functions/api?action=" + encodeURIComponent(action),
-    {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: "Bearer " + token } : {})
-      },
-      body: method === "GET" ? undefined : JSON.stringify(body)
+  if (required.some((el) => !el)) {
+    console.error('Aero Seva Courier: Admin HTML does not match admin.js.');
+    if (authMessage) {
+      authMessage.textContent =
+        'Admin page files do not match. Please check admin/index.html.';
     }
-  );
-
-  const raw = await response.text();
-  let result;
-
-  try {
-    result = raw ? JSON.parse(raw) : {};
-  } catch {
-    throw new Error(
-      "Server response is invalid. Please check the Netlify deployment."
-    );
-  }
-
-  if (!response.ok || !result.ok) {
-    throw new Error(
-      result.message || "Request failed. Please try again."
-    );
-  }
-
-  return result;
-}
-
-async function api(action, method = "GET", body = null) {
-  if (!session || !session.access_token) {
-    throw new Error("Your session has expired. Please sign in again.");
-  }
-
-  return request(
-    action,
-    method,
-    body || {},
-    session.access_token
-  );
-}
-
-// SHOW LOGIN / SIGNUP / FORGOT PASSWORD PANELS
-document.querySelectorAll("[data-show]").forEach(button => {
-  button.addEventListener("click", () => {
-    showPanel(button.dataset.show);
-  });
-});
-
-// LOGIN
-$("loginForm").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  const email = $("email").value.trim();
-  const password = $("password").value;
-
-  if (!email || !password) {
-    setMessage("loginMsg", "Enter your email and password.", "error");
     return;
   }
 
-  const button = $("loginForm").querySelector('button[type="submit"]');
-  button.disabled = true;
-  button.textContent = "Signing in...";
+  let accessToken = '';
+  let recoveryToken = '';
+  let mappings = [];
+  let busy = false;
 
-  setMessage("loginMsg", "Checking your admin account...");
-
-  try {
-    const result = await request("login", "POST", {
-      email,
-      password
-    });
-
-    if (!result.session || !result.session.access_token) {
-      throw new Error("Login response did not contain a valid session.");
-    }
-
-    session = result.session;
-
-    authArea.hidden = true;
-    dashboard.hidden = false;
-
-    await load();
-
-  } catch (error) {
-    session = null;
-    dashboard.hidden = true;
-    authArea.hidden = false;
-
-    setMessage("loginMsg", error.message, "error");
-
-  } finally {
-    button.disabled = false;
-    button.textContent = "Sign In to Admin →";
-  }
-});
-
-// CREATE ADMIN ACCOUNT
-$("signupForm").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  setMessage("signupMsg", "Creating account...");
-
-  try {
-    const result = await request("signup", "POST", {
-      email: $("signupEmail").value.trim(),
-      password: $("signupPassword").value,
-      redirectTo: location.origin + "/admin/"
-    });
-
-    setMessage("signupMsg", result.message, "success");
-    $("signupForm").reset();
-
-  } catch (error) {
-    setMessage("signupMsg", error.message, "error");
-  }
-});
-
-// FORGOT PASSWORD
-$("forgotForm").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  setMessage("forgotMsg", "Sending recovery email...");
-
-  try {
-    const result = await request("forgot-password", "POST", {
-      email: $("forgotEmail").value.trim(),
-      redirectTo: location.origin + "/admin/?mode=recovery"
-    });
-
-    setMessage("forgotMsg", result.message, "success");
-
-  } catch (error) {
-    setMessage("forgotMsg", error.message, "error");
-  }
-});
-
-// UPDATE PASSWORD AFTER RECOVERY
-$("recoveryForm").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  const password = $("newPassword").value;
-  const confirm = $("confirmPassword").value;
-
-  if (password.length < 8) {
-    setMessage(
-      "recoveryMsg",
-      "Password must contain at least 8 characters.",
-      "error"
-    );
-    return;
+  function message(id, text, kind = '') {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = `message ${kind}`.trim();
   }
 
-  if (password !== confirm) {
-    setMessage("recoveryMsg", "Passwords do not match.", "error");
-    return;
-  }
+  function setBusy(button, value, label) {
+    if (!button) return;
 
-  try {
-    await request(
-      "update-password",
-      "POST",
-      { password },
-      session?.access_token || ""
-    );
-
-    setMessage(
-      "recoveryMsg",
-      "Password updated successfully. You can now sign in.",
-      "success"
-    );
-
-    session = null;
-    $("recoveryForm").reset();
-
-    setTimeout(() => {
-      showPanel("loginPanel");
-    }, 1500);
-
-  } catch (error) {
-    setMessage("recoveryMsg", error.message, "error");
-  }
-});
-
-// LOGOUT
-$("logoutBtn").addEventListener("click", () => {
-  session = null;
-  mappings = [];
-
-  dashboard.hidden = true;
-  showPanel("loginPanel");
-
-  $("loginForm").reset();
-  setMessage("loginMsg", "");
-});
-
-// LOAD MAPPINGS
-async function load() {
-  try {
-    const result = await api("admin-mappings");
-    mappings = result.mappings || [];
-    render();
-
-  } catch (error) {
-    setMessage("formMsg", error.message, "error");
-
-    if (/session|sign in|authorized|expired/i.test(error.message)) {
-      session = null;
-      dashboard.hidden = true;
-      showPanel("loginPanel");
-      setMessage("loginMsg", error.message, "error");
+    if (value) {
+      if (!button.dataset.originalText) {
+        button.dataset.originalText = button.textContent;
+      }
+      button.disabled = true;
+      if (label) button.textContent = label;
+    } else {
+      button.disabled = false;
+      if (button.dataset.originalText) {
+        button.textContent = button.dataset.originalText;
+      }
+      delete button.dataset.originalText;
     }
   }
-}
 
-// DISPLAY MAPPINGS
-function render() {
-  const search = ($("mappingSearch").value || "")
-    .trim()
-    .toLowerCase();
+  async function request(action, method = 'GET', payload, token = accessToken) {
+    const headers = { Accept: 'application/json' };
 
-  const filtered = mappings.filter(mapping => {
-    return [
-      mapping.bill_no,
-      mapping.carrier,
-      mapping.awb
-    ].some(value =>
-      String(value || "").toLowerCase().includes(search)
-    );
+    if (payload !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+
+    let response;
+
+    try {
+      response = await fetch(
+        `${apiBase}?action=${encodeURIComponent(action)}`,
+        {
+          method,
+          headers,
+          body: payload === undefined ? undefined : JSON.stringify(payload),
+          cache: 'no-store',
+          signal: controller.signal
+        }
+      );
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(
+          'Server response timed out. Check the Netlify deployment and try again.'
+        );
+      }
+      throw new Error(
+        'Cannot connect to Aero Seva Courier server. Check your internet connection.'
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const raw = await response.text();
+    let data = {};
+
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      throw new Error(`Invalid server response (HTTP ${response.status}).`);
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        data.error || data.message || `Request failed (HTTP ${response.status}).`
+      );
+    }
+
+    return data;
+  }
+
+  function showLogin(text = '', kind = '') {
+    dashboard.classList.add('hidden');
+    authCard.classList.remove('hidden');
+    loginForm.classList.remove('hidden');
+    recoveryForm.classList.add('hidden');
+    forgotBtn.classList.remove('hidden');
+    message('authMessage', text, kind);
+  }
+
+  function showDashboard() {
+    authCard.classList.add('hidden');
+    dashboard.classList.remove('hidden');
+    loadMappings();
+  }
+
+  function resetForm() {
+    mappingForm.reset();
+    $('mappingId').value = '';
+    $('formTitle').textContent = 'Add New Mapping';
+    message('formMessage', '');
+  }
+
+  function recoveryUrl() {
+    return `${window.location.origin}/admin/`;
+  }
+
+  // ADMIN LOGIN
+  loginForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+
+    if (busy) return;
+
+    const email = $('email').value.trim().toLowerCase();
+    const password = $('password').value;
+
+    if (!email || !password) {
+      message('authMessage', 'Enter your admin email and password.', 'error');
+      return;
+    }
+
+    busy = true;
+    const button = loginForm.querySelector('button[type="submit"]');
+
+    setBusy(button, true, 'Signing in...');
+    message('authMessage', 'Connecting securely...');
+
+    try {
+      const result = await request(
+        'login',
+        'POST',
+        { email, password },
+        ''
+      );
+
+      accessToken =
+        result.access_token ||
+        result.session?.access_token ||
+        '';
+
+      if (!accessToken) {
+        throw new Error(
+          'Login response did not contain a session token. Check Netlify API configuration.'
+        );
+      }
+
+      $('password').value = '';
+      message('authMessage', '');
+      showDashboard();
+
+    } catch (err) {
+      message(
+        'authMessage',
+        err.message || 'Login failed. Please try again.',
+        'error'
+      );
+    } finally {
+      busy = false;
+      setBusy(button, false);
+    }
   });
 
-  $("totalCount").textContent = mappings.length;
+  // FORGOT PASSWORD
+  forgotBtn.addEventListener('click', async () => {
+    if (busy) return;
 
-  $("mappingRows").innerHTML = filtered.map(mapping => `
-    <tr>
-      <td><b>${escapeHTML(mapping.bill_no)}</b></td>
-      <td>${escapeHTML(mapping.carrier)}</td>
-      <td>${escapeHTML(mapping.awb)}</td>
-      <td class="actions-cell">
-        <button type="button" data-edit="${escapeHTML(mapping.id)}">Edit</button>
-        <button type="button" data-delete="${escapeHTML(mapping.id)}">Delete</button>
-      </td>
-    </tr>
-  `).join("") || `
-    <tr>
-      <td colspan="4">
-        ${search ? "No matching mappings." : "No mappings saved yet."}
-      </td>
-    </tr>
-  `;
+    const email = $('email').value.trim().toLowerCase();
 
-  document.querySelectorAll("[data-edit]").forEach(button => {
-    button.addEventListener("click", () => {
-      editMapping(button.dataset.edit);
+    if (!email) {
+      message(
+        'authMessage',
+        'Enter your admin email first, then select Forgot Password.',
+        'error'
+      );
+      return;
+    }
+
+    busy = true;
+    setBusy(forgotBtn, true, 'Sending...');
+    message('authMessage', 'Requesting password recovery...');
+
+    try {
+      const result = await request(
+        'recovery',
+        'POST',
+        { email, redirectTo: recoveryUrl() },
+        ''
+      );
+
+      message(
+        'authMessage',
+        result.message || 'Recovery email requested. Check your inbox.',
+        'success'
+      );
+
+    } catch (err) {
+      message('authMessage', err.message, 'error');
+    } finally {
+      busy = false;
+      setBusy(forgotBtn, false);
+    }
+  });
+
+  // PASSWORD RECOVERY LINK
+  function detectRecovery() {
+    const params = new URLSearchParams(
+      window.location.hash.replace(/^#/, '')
+    );
+
+    const type = params.get('type');
+    const token = params.get('access_token');
+    const error =
+      params.get('error_description') || params.get('error');
+
+    if (error) {
+      history.replaceState(
+        null,
+        '',
+        location.pathname + location.search
+      );
+
+      showLogin(
+        decodeURIComponent(error.replace(/\+/g, ' ')),
+        'error'
+      );
+      return true;
+    }
+
+    if (type === 'recovery' && token) {
+      recoveryToken = token;
+      loginForm.classList.add('hidden');
+      forgotBtn.classList.add('hidden');
+      recoveryForm.classList.remove('hidden');
+
+      message(
+        'authMessage',
+        'Recovery link verified. Enter your new password.'
+      );
+      return true;
+    }
+
+    return false;
+  }
+
+  recoveryForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+
+    if (busy) return;
+
+    const password = $('newPassword').value;
+
+    if (password.length < 8) {
+      message(
+        'authMessage',
+        'Password must be at least 8 characters.',
+        'error'
+      );
+      return;
+    }
+
+    if (!recoveryToken) {
+      message(
+        'authMessage',
+        'Recovery session is missing. Request a new recovery email.',
+        'error'
+      );
+      return;
+    }
+
+    busy = true;
+    const button = recoveryForm.querySelector('button[type="submit"]');
+
+    setBusy(button, true, 'Updating...');
+
+    try {
+      await request(
+        'update-password',
+        'POST',
+        { password },
+        recoveryToken
+      );
+
+      recoveryToken = '';
+      $('newPassword').value = '';
+
+      history.replaceState(null, '', location.pathname);
+
+      showLogin(
+        'Password updated. Please sign in with your new password.',
+        'success'
+      );
+
+    } catch (err) {
+      message('authMessage', err.message, 'error');
+    } finally {
+      busy = false;
+      setBusy(button, false);
+    }
+  });
+
+  // LOGOUT
+  $('logoutBtn').addEventListener('click', () => {
+    accessToken = '';
+    mappings = [];
+    $('password').value = '';
+    resetForm();
+    showLogin('You have been signed out.', 'success');
+  });
+
+  $('clearBtn').addEventListener('click', resetForm);
+  $('searchMappings').addEventListener('input', renderMappings);
+
+  // SAVE MAPPING
+  mappingForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+
+    if (busy) return;
+
+    const payload = {
+      id: $('mappingId').value.trim() || undefined,
+      bill_no: $('mapBill').value.trim(),
+      carrier: $('mapCarrier').value.trim(),
+      awb: $('mapAwb').value.trim()
+    };
+
+    if (!payload.bill_no || !payload.carrier || !payload.awb) {
+      message(
+        'formMessage',
+        'Enter Bill Number, Service Provider and AWB Number.',
+        'error'
+      );
+      return;
+    }
+
+    busy = true;
+    const button = mappingForm.querySelector('button[type="submit"]');
+
+    setBusy(button, true, 'Saving...');
+    message('formMessage', 'Saving mapping...');
+
+    try {
+      await request('save', 'POST', payload);
+
+      message('formMessage', 'Mapping saved successfully.', 'success');
+
+      resetForm();
+      await loadMappings();
+
+    } catch (err) {
+      message('formMessage', err.message, 'error');
+    } finally {
+      busy = false;
+      setBusy(button, false);
+    }
+  });
+
+  // LOAD SAVED MAPPINGS
+  async function loadMappings() {
+    mappingList.textContent = 'Loading saved mappings...';
+
+    try {
+      const result = await request('list');
+
+      mappings = Array.isArray(result.mappings)
+        ? result.mappings
+        : [];
+
+      renderMappings();
+
+    } catch (err) {
+      mappings = [];
+      mappingList.textContent = err.message;
+
+      if (
+        /sign in again|session missing|session invalid|unauthorized|admin access denied/i
+          .test(err.message)
+      ) {
+        showLogin(`${err.message} Please sign in again.`, 'error');
+      }
+    }
+  }
+
+  function line(label, value) {
+    const p = document.createElement('p');
+    const small = document.createElement('small');
+    const strong = document.createElement('b');
+
+    small.textContent = label;
+    strong.textContent = value || '—';
+
+    p.append(small, strong);
+    return p;
+  }
+
+  // DISPLAY MAPPINGS
+  function renderMappings() {
+    const query = $('searchMappings').value.trim().toLowerCase();
+
+    const rows = mappings.filter((m) =>
+      [m.bill_no, m.carrier, m.awb].some((v) =>
+        String(v || '').toLowerCase().includes(query)
+      )
+    );
+
+    $('recordCount').textContent = String(mappings.length);
+    mappingList.replaceChildren();
+
+    if (!rows.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = query
+        ? 'No matching mappings found.'
+        : 'No mappings saved yet. Add your first mapping.';
+
+      mappingList.append(p);
+      return;
+    }
+
+    rows.forEach((m) => {
+      const card = document.createElement('article');
+      card.className = 'mapping-card';
+
+      const info = document.createElement('div');
+
+      info.append(
+        line('Aero Seva Bill Number', m.bill_no),
+        line('Service Provider', m.carrier),
+        line('AWB / Tracking Number', m.awb)
+      );
+
+      const actions = document.createElement('div');
+      actions.className = 'card-actions';
+
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'text-btn';
+      edit.textContent = 'Edit';
+
+      edit.addEventListener('click', () => {
+        $('mappingId').value = m.id || '';
+        $('mapBill').value = m.bill_no || '';
+        $('mapCarrier').value = m.carrier || '';
+        $('mapAwb').value = m.awb || '';
+        $('formTitle').textContent = 'Edit Mapping';
+        $('mapBill').focus();
+      });
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'text-btn danger';
+      del.textContent = 'Delete';
+
+      del.addEventListener('click', async () => {
+        if (!m.id || !confirm(`Delete mapping for bill ${m.bill_no}?`)) {
+          return;
+        }
+
+        del.disabled = true;
+
+        try {
+          await request('delete', 'POST', { id: m.id });
+          await loadMappings();
+        } catch (err) {
+          alert(err.message);
+          del.disabled = false;
+        }
+      });
+
+      actions.append(edit, del);
+      card.append(info, actions);
+      mappingList.append(card);
     });
-  });
-
-  document.querySelectorAll("[data-delete]").forEach(button => {
-    button.addEventListener("click", () => {
-      deleteMapping(button.dataset.delete);
-    });
-  });
-}
-
-// EDIT MAPPING
-function editMapping(id) {
-  const mapping = mappings.find(item => item.id === id);
-  if (!mapping) return;
-
-  $("mappingId").value = mapping.id;
-  $("bill").value = mapping.bill_no;
-  $("carrier").value = mapping.carrier;
-  $("awb").value = mapping.awb;
-
-  $("formTitle").textContent = "Edit tracking mapping";
-
-  setMessage("formMsg", "Editing " + mapping.bill_no);
-
-  window.scrollTo({
-    top: 0,
-    behavior: "smooth"
-  });
-}
-
-// DELETE MAPPING
-async function deleteMapping(id) {
-  if (!confirm("Are you sure you want to delete this mapping?")) {
-    return;
   }
 
-  try {
-    await api("admin-delete-mapping", "POST", { id });
-    await load();
-
-  } catch (error) {
-    alert(error.message);
+  if (!detectRecovery()) {
+    showLogin();
   }
-}
-
-// SAVE NEW OR EDITED MAPPING
-$("mappingForm").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  const button = $("mappingForm").querySelector('button[type="submit"]');
-  button.disabled = true;
-  button.textContent = "Saving...";
-
-  const body = {
-    id: $("mappingId").value || undefined,
-    bill_no: $("bill").value.trim(),
-    carrier: $("carrier").value,
-    awb: $("awb").value.trim()
-  };
-
-  try {
-    await api("admin-save-mapping", "POST", body);
-
-    setMessage(
-      "formMsg",
-      "Mapping saved successfully.",
-      "success"
-    );
-
-    $("mappingForm").reset();
-    $("mappingId").value = "";
-    $("formTitle").textContent = "＋ Add tracking mapping";
-
-    await load();
-
-  } catch (error) {
-    setMessage("formMsg", error.message, "error");
-
-  } finally {
-    button.disabled = false;
-    button.textContent = "Save Mapping";
-  }
-});
-
-// CLEAR FORM
-$("clearBtn").addEventListener("click", () => {
-  $("mappingForm").reset();
-  $("mappingId").value = "";
-  $("formTitle").textContent = "＋ Add tracking mapping";
-  setMessage("formMsg", "");
-});
-
-// REFRESH AND SEARCH
-$("refreshBtn").addEventListener("click", load);
-$("mappingSearch").addEventListener("input", render);
-
-// SAFE HTML TEXT
-function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, char => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  })[char]);
-}
-
-// PASSWORD RECOVERY SESSION
-function readRecoverySession() {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  const token = hash.get("access_token");
-  const type = hash.get("type");
-
-  if (token && type === "recovery") {
-    session = { access_token: token };
-
-    history.replaceState(
-      null,
-      "",
-      location.pathname + "?mode=recovery"
-    );
-
-    showPanel("recoveryPanel");
-    setMessage(
-      "recoveryMsg",
-      "Recovery link verified. Enter your new password."
-    );
-
-    return true;
-  }
-
-  return false;
-}
-
-// INITIAL PAGE
-if (!readRecoverySession()) {
-  const mode = new URLSearchParams(location.search).get("mode");
-
-  showPanel(
-    mode === "recovery" ? "recoveryPanel" : "loginPanel"
-  );
-
-  if (mode === "recovery") {
-    setMessage(
-      "recoveryMsg",
-      "Recovery link detected. Enter your new password."
-    );
-  }
-}
+})();
