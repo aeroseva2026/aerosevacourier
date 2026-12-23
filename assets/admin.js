@@ -1,1032 +1,436 @@
 
-/* Aero Seva International Courier & Cargo
- * Complete Admin JS
- * Compatible with the supplied admin/index.html
- * and netlify/functions/api.js
- */
+const $ = id => document.getElementById(id);
 
-(() => {
-  'use strict';
+let session = null;
+let mappings = [];
 
-  const $ = (id) => document.getElementById(id);
-  const API_URL = '/.netlify/functions/api';
+const authArea = $("authArea");
+const dashboard = $("dashboard");
 
-  let session = null;
-  let shipments = [];
-  let busy = false;
+const authPanels = [
+  "loginPanel",
+  "signupPanel",
+  "forgotPanel",
+  "recoveryPanel"
+];
 
-  const requiredIds = [
-    'authArea', 'dashboard', 'loginPanel', 'signupPanel',
-    'forgotPanel', 'recoveryPanel',
-    'loginForm', 'signupForm', 'forgotForm', 'recoveryForm',
-    'email', 'password', 'signupEmail', 'signupPassword',
-    'forgotEmail', 'newPassword', 'confirmPassword',
-    'loginMsg', 'signupMsg', 'forgotMsg', 'recoveryMsg',
-    'logoutBtn', 'shipmentForm', 'shipmentId', 'bill',
-    'customer', 'destination', 'carrier', 'awb', 'status',
-    'mode', 'location', 'message', 'formTitle', 'formMsg',
-    'clearBtn', 'eventForm', 'eventShipment', 'eventStatus',
-    'eventLocation', 'eventMessage', 'eventMsg', 'refreshBtn',
-    'shipmentSearch', 'shipmentRows', 'totalCount',
-    'transitCount', 'deliveredCount'
-  ];
+function showPanel(id) {
+  authPanels.forEach(panel => {
+    $(panel).hidden = panel !== id;
+  });
+  authArea.hidden = false;
+}
 
-  const missing = requiredIds.filter((id) => !$(id));
+function setMessage(id, message, kind = "") {
+  const element = $(id);
+  element.textContent = message;
+  element.className = "form-message " + kind;
+}
 
-  if (missing.length) {
-    console.error(
-      'Aero Seva Admin: missing HTML elements:',
-      missing.join(', ')
-    );
-
-    const area = $('authArea');
-
-    if (area) {
-      const error = document.createElement('p');
-      error.className = 'form-message error';
-      error.textContent =
-        'Admin page setup error. Missing elements: ' +
-        missing.join(', ');
-
-      area.prepend(error);
+async function request(action, method = "POST", body = {}, token = "") {
+  const response = await fetch(
+    "/.netlify/functions/api?action=" + encodeURIComponent(action),
+    {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: "Bearer " + token } : {})
+      },
+      body: method === "GET" ? undefined : JSON.stringify(body)
     }
+  );
 
+  const raw = await response.text();
+  let result;
+
+  try {
+    result = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error(
+      "Server response is invalid. Please check the Netlify deployment."
+    );
+  }
+
+  if (!response.ok || !result.ok) {
+    throw new Error(
+      result.message || "Request failed. Please try again."
+    );
+  }
+
+  return result;
+}
+
+async function api(action, method = "GET", body = null) {
+  if (!session || !session.access_token) {
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  return request(
+    action,
+    method,
+    body || {},
+    session.access_token
+  );
+}
+
+// SHOW LOGIN / SIGNUP / FORGOT PASSWORD PANELS
+document.querySelectorAll("[data-show]").forEach(button => {
+  button.addEventListener("click", () => {
+    showPanel(button.dataset.show);
+  });
+});
+
+// LOGIN
+$("loginForm").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const email = $("email").value.trim();
+  const password = $("password").value;
+
+  if (!email || !password) {
+    setMessage("loginMsg", "Enter your email and password.", "error");
     return;
   }
 
-  // Show / hide elements correctly with both hidden attribute
-  // and the CSS .hidden class.
-  function setVisible(id, visible) {
-    const el = $(id);
+  const button = $("loginForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = "Signing in...";
 
-    if (!el) return;
+  setMessage("loginMsg", "Checking your admin account...");
 
-    el.hidden = !visible;
-    el.classList.toggle('hidden', !visible);
-  }
-
-  function setMessage(id, text, kind = '') {
-    const el = $(id);
-
-    if (!el) return;
-
-    el.textContent = text || '';
-    el.className =
-      'form-message' + (kind ? ' ' + kind : '');
-  }
-
-  function showPanel(panelId, text = '', kind = '') {
-    setVisible('authArea', true);
-    setVisible('dashboard', false);
-
-    [
-      'loginPanel',
-      'signupPanel',
-      'forgotPanel',
-      'recoveryPanel'
-    ].forEach((id) => {
-      setVisible(id, id === panelId);
+  try {
+    const result = await request("login", "POST", {
+      email,
+      password
     });
 
-    const messageId = {
-      loginPanel: 'loginMsg',
-      signupPanel: 'signupMsg',
-      forgotPanel: 'forgotMsg',
-      recoveryPanel: 'recoveryMsg'
-    }[panelId];
-
-    if (messageId) {
-      setMessage(messageId, text, kind);
-    }
-  }
-
-  function showDashboard() {
-    setVisible('authArea', false);
-    setVisible('dashboard', true);
-  }
-
-  function setButtonBusy(button, state, label) {
-    if (!button) return;
-
-    if (state) {
-      if (!button.dataset.originalText) {
-        button.dataset.originalText = button.textContent;
-      }
-
-      button.disabled = true;
-
-      if (label) {
-        button.textContent = label;
-      }
-    } else {
-      button.disabled = false;
-
-      if (button.dataset.originalText) {
-        button.textContent = button.dataset.originalText;
-      }
-
-      delete button.dataset.originalText;
-    }
-  }
-
-  // Common API request.
-  async function request(
-    action,
-    method = 'GET',
-    body = undefined,
-    token = ''
-  ) {
-    const headers = {
-      Accept: 'application/json'
-    };
-
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
+    if (!result.session || !result.session.access_token) {
+      throw new Error("Login response did not contain a valid session.");
     }
 
-    if (token) {
-      headers.Authorization = 'Bearer ' + token;
-    }
+    session = result.session;
 
-    let response;
+    authArea.hidden = true;
+    dashboard.hidden = false;
 
-    try {
-      response = await fetch(
-        API_URL + '?action=' + encodeURIComponent(action),
-        {
-          method,
-          headers,
-          body: body === undefined
-            ? undefined
-            : JSON.stringify(body),
-          cache: 'no-store'
-        }
-      );
-    } catch (error) {
-      throw new Error(
-        'Netlify server se connection nahi ho paaya. Internet check karke dobara try karein.'
-      );
-    }
+    await load();
 
-    const raw = await response.text();
-
-    let data;
-
-    try {
-      data = raw ? JSON.parse(raw) : {};
-    } catch (error) {
-      throw new Error(
-        'Netlify API ne invalid response diya (HTTP ' +
-        response.status + ').'
-      );
-    }
-
-    if (!response.ok || data.ok === false) {
-      throw new Error(
-        data.message ||
-        data.error ||
-        ('Request failed (HTTP ' + response.status + ').')
-      );
-    }
-
-    return data;
-  }
-
-  function adminRequest(action, method = 'GET', body = undefined) {
-    if (!session || !session.access_token) {
-      throw new Error(
-        'Admin session nahi mili. Dobara login karein.'
-      );
-    }
-
-    return request(
-      action,
-      method,
-      body,
-      session.access_token
-    );
-  }
-
-  // Navigation between login panels.
-  document.querySelectorAll('[data-show]').forEach((button) => {
-    button.addEventListener('click', () => {
-      const target = button.getAttribute('data-show');
-
-      if ([
-        'loginPanel',
-        'signupPanel',
-        'forgotPanel'
-      ].includes(target)) {
-        showPanel(target);
-      }
-    });
-  });
-
-  // ADMIN LOGIN
-  $('loginForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const email = $('email').value.trim().toLowerCase();
-    const password = $('password').value;
-
-    if (!email || !password) {
-      setMessage(
-        'loginMsg',
-        'Admin email aur password dono bharein.',
-        'error'
-      );
-      return;
-    }
-
-    busy = true;
-
-    const button = $('loginForm').querySelector(
-      'button[type="submit"]'
-    );
-
-    setButtonBusy(button, true, 'Signing in...');
-
-    setMessage(
-      'loginMsg',
-      'Secure login ho raha hai...'
-    );
-
-    try {
-      const result = await request(
-        'login',
-        'POST',
-        { email, password }
-      );
-
-      if (
-        !result.session ||
-        !result.session.access_token
-      ) {
-        throw new Error(
-          'Login response mein access token nahi mila. API configuration check karni hogi.'
-        );
-      }
-
-      session = result.session;
-
-      $('password').value = '';
-
-      showDashboard();
-
-      await loadShipments();
-
-    } catch (error) {
-      session = null;
-
-      showPanel(
-        'loginPanel',
-        error.message || 'Login nahi ho paaya.',
-        'error'
-      );
-
-    } finally {
-      busy = false;
-      setButtonBusy(button, false);
-    }
-  });
-
-  // CREATE ADMIN ACCOUNT
-  $('signupForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const email = $('signupEmail').value.trim().toLowerCase();
-    const password = $('signupPassword').value;
-
-    if (password.length < 8) {
-      setMessage(
-        'signupMsg',
-        'Password kam se kam 8 characters ka hona chahiye.',
-        'error'
-      );
-      return;
-    }
-
-    busy = true;
-
-    const button = $('signupForm').querySelector(
-      'button[type="submit"]'
-    );
-
-    setButtonBusy(button, true, 'Creating account...');
-
-    setMessage(
-      'signupMsg',
-      'Account request submit ho rahi hai...'
-    );
-
-    try {
-      const result = await request(
-        'signup',
-        'POST',
-        {
-          email,
-          password,
-          redirectTo: window.location.origin + '/admin/'
-        }
-      );
-
-      $('signupForm').reset();
-
-      setMessage(
-        'signupMsg',
-        result.message ||
-          'Account request submit ho gayi. Email inbox aur spam check karein.',
-        'success'
-      );
-
-    } catch (error) {
-      setMessage('signupMsg', error.message, 'error');
-
-    } finally {
-      busy = false;
-      setButtonBusy(button, false);
-    }
-  });
-
-  // FORGOT PASSWORD
-  $('forgotForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const email = $('forgotEmail').value.trim().toLowerCase();
-
-    if (!email) {
-      setMessage(
-        'forgotMsg',
-        'Apni registered admin email ID bharein.',
-        'error'
-      );
-      return;
-    }
-
-    busy = true;
-
-    const button = $('forgotForm').querySelector(
-      'button[type="submit"]'
-    );
-
-    setButtonBusy(button, true, 'Sending link...');
-
-    setMessage(
-      'forgotMsg',
-      'Recovery email bheji ja rahi hai...'
-    );
-
-    try {
-      const result = await request(
-        'forgot-password',
-        'POST',
-        {
-          email,
-          redirectTo: window.location.origin + '/admin/'
-        }
-      );
-
-      setMessage(
-        'forgotMsg',
-        result.message ||
-          'Recovery link email par bheja gaya hai, inbox/spam check karein.',
-        'success'
-      );
-
-    } catch (error) {
-      setMessage('forgotMsg', error.message, 'error');
-
-    } finally {
-      busy = false;
-      setButtonBusy(button, false);
-    }
-  });
-
-  // PASSWORD RECOVERY
-  $('recoveryForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const password = $('newPassword').value;
-    const confirmPassword = $('confirmPassword').value;
-
-    if (password.length < 8) {
-      setMessage(
-        'recoveryMsg',
-        'Password kam se kam 8 characters ka hona chahiye.',
-        'error'
-      );
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setMessage(
-        'recoveryMsg',
-        'Dono password ek jaise nahi hain.',
-        'error'
-      );
-      return;
-    }
-
-    if (!session || !session.access_token) {
-      setMessage(
-        'recoveryMsg',
-        'Recovery session nahi mili ya expire ho gayi. Naya recovery link mangwayein.',
-        'error'
-      );
-      return;
-    }
-
-    busy = true;
-
-    const button = $('recoveryForm').querySelector(
-      'button[type="submit"]'
-    );
-
-    setButtonBusy(button, true, 'Updating password...');
-
-    setMessage(
-      'recoveryMsg',
-      'Password update ho raha hai...'
-    );
-
-    try {
-      await request(
-        'update-password',
-        'POST',
-        { password },
-        session.access_token
-      );
-
-      session = null;
-
-      $('recoveryForm').reset();
-
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname + window.location.search
-      );
-
-      showPanel(
-        'loginPanel',
-        'Password update ho gaya. Ab naye password se login karein.',
-        'success'
-      );
-
-    } catch (error) {
-      setMessage('recoveryMsg', error.message, 'error');
-
-    } finally {
-      busy = false;
-      setButtonBusy(button, false);
-    }
-  });
-
-  // LOGOUT
-  $('logoutBtn').addEventListener('click', () => {
+  } catch (error) {
     session = null;
-    shipments = [];
+    dashboard.hidden = true;
+    authArea.hidden = false;
 
-    $('loginForm').reset();
-    $('shipmentRows').replaceChildren();
+    setMessage("loginMsg", error.message, "error");
 
-    showPanel(
-      'loginPanel',
-      'You have been signed out.',
-      'success'
+  } finally {
+    button.disabled = false;
+    button.textContent = "Sign In to Admin →";
+  }
+});
+
+// CREATE ADMIN ACCOUNT
+$("signupForm").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  setMessage("signupMsg", "Creating account...");
+
+  try {
+    const result = await request("signup", "POST", {
+      email: $("signupEmail").value.trim(),
+      password: $("signupPassword").value,
+      redirectTo: location.origin + "/admin/"
+    });
+
+    setMessage("signupMsg", result.message, "success");
+    $("signupForm").reset();
+
+  } catch (error) {
+    setMessage("signupMsg", error.message, "error");
+  }
+});
+
+// FORGOT PASSWORD
+$("forgotForm").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  setMessage("forgotMsg", "Sending recovery email...");
+
+  try {
+    const result = await request("forgot-password", "POST", {
+      email: $("forgotEmail").value.trim(),
+      redirectTo: location.origin + "/admin/?mode=recovery"
+    });
+
+    setMessage("forgotMsg", result.message, "success");
+
+  } catch (error) {
+    setMessage("forgotMsg", error.message, "error");
+  }
+});
+
+// UPDATE PASSWORD AFTER RECOVERY
+$("recoveryForm").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const password = $("newPassword").value;
+  const confirm = $("confirmPassword").value;
+
+  if (password.length < 8) {
+    setMessage(
+      "recoveryMsg",
+      "Password must contain at least 8 characters.",
+      "error"
+    );
+    return;
+  }
+
+  if (password !== confirm) {
+    setMessage("recoveryMsg", "Passwords do not match.", "error");
+    return;
+  }
+
+  try {
+    await request(
+      "update-password",
+      "POST",
+      { password },
+      session?.access_token || ""
+    );
+
+    setMessage(
+      "recoveryMsg",
+      "Password updated successfully. You can now sign in.",
+      "success"
+    );
+
+    session = null;
+    $("recoveryForm").reset();
+
+    setTimeout(() => {
+      showPanel("loginPanel");
+    }, 1500);
+
+  } catch (error) {
+    setMessage("recoveryMsg", error.message, "error");
+  }
+});
+
+// LOGOUT
+$("logoutBtn").addEventListener("click", () => {
+  session = null;
+  mappings = [];
+
+  dashboard.hidden = true;
+  showPanel("loginPanel");
+
+  $("loginForm").reset();
+  setMessage("loginMsg", "");
+});
+
+// LOAD MAPPINGS
+async function load() {
+  try {
+    const result = await api("admin-mappings");
+    mappings = result.mappings || [];
+    render();
+
+  } catch (error) {
+    setMessage("formMsg", error.message, "error");
+
+    if (/session|sign in|authorized|expired/i.test(error.message)) {
+      session = null;
+      dashboard.hidden = true;
+      showPanel("loginPanel");
+      setMessage("loginMsg", error.message, "error");
+    }
+  }
+}
+
+// DISPLAY MAPPINGS
+function render() {
+  const search = ($("mappingSearch").value || "")
+    .trim()
+    .toLowerCase();
+
+  const filtered = mappings.filter(mapping => {
+    return [
+      mapping.bill_no,
+      mapping.carrier,
+      mapping.awb
+    ].some(value =>
+      String(value || "").toLowerCase().includes(search)
     );
   });
 
-  // RESET SHIPMENT FORM
-  function clearShipmentForm() {
-    $('shipmentForm').reset();
+  $("totalCount").textContent = mappings.length;
 
-    $('shipmentId').value = '';
+  $("mappingRows").innerHTML = filtered.map(mapping => `
+    <tr>
+      <td><b>${escapeHTML(mapping.bill_no)}</b></td>
+      <td>${escapeHTML(mapping.carrier)}</td>
+      <td>${escapeHTML(mapping.awb)}</td>
+      <td class="actions-cell">
+        <button type="button" data-edit="${escapeHTML(mapping.id)}">Edit</button>
+        <button type="button" data-delete="${escapeHTML(mapping.id)}">Delete</button>
+      </td>
+    </tr>
+  `).join("") || `
+    <tr>
+      <td colspan="4">
+        ${search ? "No matching mappings." : "No mappings saved yet."}
+      </td>
+    </tr>
+  `;
 
-    $('formTitle').textContent = '＋ Add new shipment';
-
-    setMessage('formMsg', '');
-  }
-
-  $('clearBtn').addEventListener(
-    'click',
-    clearShipmentForm
-  );
-
-  // SAVE OR UPDATE SHIPMENT
-  $('shipmentForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const body = {
-      id: $('shipmentId').value || undefined,
-      bill_no: $('bill').value.trim(),
-      customer: $('customer').value.trim(),
-      destination: $('destination').value.trim(),
-      carrier: $('carrier').value.trim(),
-      awb: $('awb').value.trim(),
-      status: $('status').value,
-      mode: $('mode').value,
-      location: $('location').value.trim(),
-      message: $('message').value.trim()
-    };
-
-    if (!body.bill_no) {
-      setMessage(
-        'formMsg',
-        'Aero Seva Bill Number zaroor bharein.',
-        'error'
-      );
-      return;
-    }
-
-    busy = true;
-
-    const button = $('shipmentForm').querySelector(
-      'button[type="submit"]'
-    );
-
-    setButtonBusy(button, true, 'Saving...');
-
-    setMessage(
-      'formMsg',
-      'Shipment save ho raha hai...'
-    );
-
-    try {
-      await adminRequest(
-        'admin-save',
-        'POST',
-        body
-      );
-
-      clearShipmentForm();
-
-      setMessage(
-        'formMsg',
-        'Shipment successfully save ho gaya.',
-        'success'
-      );
-
-      await loadShipments();
-
-    } catch (error) {
-      setMessage('formMsg', error.message, 'error');
-
-    } finally {
-      busy = false;
-      setButtonBusy(button, false);
-    }
+  document.querySelectorAll("[data-edit]").forEach(button => {
+    button.addEventListener("click", () => {
+      editMapping(button.dataset.edit);
+    });
   });
 
-  // PUBLISH TRACKING EVENT
-  $('eventForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    if (busy) return;
-
-    const body = {
-      shipment_id: $('eventShipment').value,
-      status: $('eventStatus').value,
-      location: $('eventLocation').value.trim(),
-      message: $('eventMessage').value.trim()
-    };
-
-    if (!body.shipment_id) {
-      setMessage(
-        'eventMsg',
-        'Pehle shipment select karein.',
-        'error'
-      );
-      return;
-    }
-
-    busy = true;
-
-    const button = $('eventForm').querySelector(
-      'button[type="submit"]'
-    );
-
-    setButtonBusy(button, true, 'Publishing...');
-
-    setMessage(
-      'eventMsg',
-      'Tracking update publish ho raha hai...'
-    );
-
-    try {
-      await adminRequest(
-        'admin-event',
-        'POST',
-        body
-      );
-
-      $('eventForm').reset();
-
-      setMessage(
-        'eventMsg',
-        'Tracking update publish ho gaya.',
-        'success'
-      );
-
-      await loadShipments();
-
-    } catch (error) {
-      setMessage('eventMsg', error.message, 'error');
-
-    } finally {
-      busy = false;
-      setButtonBusy(button, false);
-    }
+  document.querySelectorAll("[data-delete]").forEach(button => {
+    button.addEventListener("click", () => {
+      deleteMapping(button.dataset.delete);
+    });
   });
+}
 
-  // LOAD SHIPMENTS
-  async function loadShipments() {
-    if (!session || !session.access_token) return;
+// EDIT MAPPING
+function editMapping(id) {
+  const mapping = mappings.find(item => item.id === id);
+  if (!mapping) return;
 
-    const tbody = $('shipmentRows');
+  $("mappingId").value = mapping.id;
+  $("bill").value = mapping.bill_no;
+  $("carrier").value = mapping.carrier;
+  $("awb").value = mapping.awb;
 
-    const row = document.createElement('tr');
-    const cell = document.createElement('td');
+  $("formTitle").textContent = "Edit tracking mapping";
 
-    cell.colSpan = 6;
-    cell.textContent = 'Loading shipments...';
+  setMessage("formMsg", "Editing " + mapping.bill_no);
 
-    row.appendChild(cell);
+  window.scrollTo({
+    top: 0,
+    behavior: "smooth"
+  });
+}
 
-    tbody.replaceChildren(row);
-
-    try {
-      const result = await adminRequest(
-        'admin-list',
-        'GET'
-      );
-
-      shipments = Array.isArray(result.shipments)
-        ? result.shipments
-        : [];
-
-      renderShipments();
-
-    } catch (error) {
-      shipments = [];
-
-      renderTableMessage(
-        error.message || 'Shipments load nahi ho paaye.'
-      );
-
-      if (
-        /session|sign in|authorized/i.test(
-          error.message || ''
-        )
-      ) {
-        session = null;
-
-        showPanel(
-          'loginPanel',
-          error.message,
-          'error'
-        );
-      }
-    }
+// DELETE MAPPING
+async function deleteMapping(id) {
+  if (!confirm("Are you sure you want to delete this mapping?")) {
+    return;
   }
 
-  function renderTableMessage(text) {
-    const row = document.createElement('tr');
-    const cell = document.createElement('td');
+  try {
+    await api("admin-delete-mapping", "POST", { id });
+    await load();
 
-    cell.colSpan = 6;
-    cell.textContent = text;
-
-    row.appendChild(cell);
-
-    $('shipmentRows').replaceChildren(row);
-
-    $('totalCount').textContent = '0';
-    $('transitCount').textContent = '0';
-    $('deliveredCount').textContent = '0';
+  } catch (error) {
+    alert(error.message);
   }
+}
 
-  function addCell(row, value) {
-    const cell = document.createElement('td');
+// SAVE NEW OR EDITED MAPPING
+$("mappingForm").addEventListener("submit", async event => {
+  event.preventDefault();
 
-    cell.textContent =
-      value == null || value === ''
-        ? '—'
-        : String(value);
+  const button = $("mappingForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = "Saving...";
 
-    row.appendChild(cell);
+  const body = {
+    id: $("mappingId").value || undefined,
+    bill_no: $("bill").value.trim(),
+    carrier: $("carrier").value,
+    awb: $("awb").value.trim()
+  };
 
-    return cell;
-  }
-
-  // RENDER SHIPMENTS
-  function renderShipments() {
-    const search = $('shipmentSearch')
-      .value.trim().toLowerCase();
-
-    const filtered = shipments.filter((shipment) => {
-      return [
-        shipment.bill_no,
-        shipment.customer,
-        shipment.destination,
-        shipment.carrier,
-        shipment.awb,
-        shipment.status,
-        shipment.mode
-      ].some((value) =>
-        String(value || '').toLowerCase().includes(search)
-      );
-    });
-
-    $('totalCount').textContent =
-      String(shipments.length);
-
-    $('transitCount').textContent =
-      String(shipments.filter((s) => [
-        'In Transit',
-        'Picked Up',
-        'Out for Delivery',
-        'Arrived at Destination'
-      ].includes(s.status)).length);
-
-    $('deliveredCount').textContent =
-      String(shipments.filter(
-        (s) => s.status === 'Delivered'
-      ).length);
-
-    const fragment = document.createDocumentFragment();
-
-    if (!filtered.length) {
-      const row = document.createElement('tr');
-      const cell = document.createElement('td');
-
-      cell.colSpan = 6;
-
-      cell.textContent = search
-        ? 'No matching shipments.'
-        : 'No shipments added yet. Add your first shipment above.';
-
-      row.appendChild(cell);
-      fragment.appendChild(row);
-
-    } else {
-      filtered.forEach((shipment) => {
-        const row = document.createElement('tr');
-
-        const billCell = document.createElement('td');
-        const billBold = document.createElement('b');
-
-        billBold.textContent = shipment.bill_no || '—';
-
-        billCell.appendChild(billBold);
-        row.appendChild(billCell);
-
-        const customerCell = document.createElement('td');
-
-        customerCell.appendChild(
-          document.createTextNode(shipment.customer || '—')
-        );
-
-        const destination = document.createElement('span');
-        destination.className = 'muted-cell';
-        destination.textContent = shipment.destination || '';
-
-        customerCell.appendChild(
-          document.createElement('br')
-        );
-
-        customerCell.appendChild(destination);
-        row.appendChild(customerCell);
-
-        const carrierCell = document.createElement('td');
-
-        carrierCell.appendChild(
-          document.createTextNode(shipment.carrier || '—')
-        );
-
-        const awb = document.createElement('span');
-        awb.className = 'muted-cell';
-        awb.textContent = shipment.awb || 'AWB pending';
-
-        carrierCell.appendChild(
-          document.createElement('br')
-        );
-
-        carrierCell.appendChild(awb);
-        row.appendChild(carrierCell);
-
-        const statusCell = document.createElement('td');
-        const tag = document.createElement('span');
-
-        tag.className = 'status-tag';
-        tag.textContent = shipment.status || '—';
-
-        statusCell.appendChild(tag);
-        row.appendChild(statusCell);
-
-        addCell(row, shipment.mode || '—');
-
-        const actions = document.createElement('td');
-        actions.className = 'actions-cell';
-
-        const editButton = document.createElement('button');
-
-        editButton.type = 'button';
-        editButton.textContent = 'Edit';
-
-        editButton.addEventListener('click', () => {
-          editShipment(shipment.id);
-        });
-
-        const deleteButton = document.createElement('button');
-
-        deleteButton.type = 'button';
-        deleteButton.textContent = 'Delete';
-
-        deleteButton.addEventListener('click', () => {
-          deleteShipment(shipment.id);
-        });
-
-        actions.append(editButton, deleteButton);
-        row.appendChild(actions);
-
-        fragment.appendChild(row);
-      });
-    }
-
-    $('shipmentRows').replaceChildren(fragment);
-
-    const options = [
-      new Option('Select bill number', '')
-    ];
-
-    shipments.forEach((shipment) => {
-      options.push(
-        new Option(
-          (shipment.bill_no || 'No bill') +
-          ' — ' +
-          (shipment.customer || shipment.destination || 'Shipment'),
-          shipment.id
-        )
-      );
-    });
-
-    $('eventShipment').replaceChildren(...options);
-  }
-
-  // EDIT SHIPMENT
-  function editShipment(id) {
-    const shipment = shipments.find(
-      (item) => String(item.id) === String(id)
-    );
-
-    if (!shipment) return;
-
-    $('shipmentId').value = shipment.id || '';
-    $('bill').value = shipment.bill_no || '';
-    $('customer').value = shipment.customer || '';
-    $('destination').value = shipment.destination || '';
-    $('carrier').value = shipment.carrier || '';
-    $('awb').value = shipment.awb || '';
-    $('status').value = shipment.status || 'Booked';
-    $('mode').value = shipment.mode || 'manual';
-    $('location').value = shipment.location || '';
-    $('message').value = '';
-
-    $('formTitle').textContent = 'Edit shipment';
+  try {
+    await api("admin-save-mapping", "POST", body);
 
     setMessage(
-      'formMsg',
-      'Editing ' + (shipment.bill_no || 'shipment')
+      "formMsg",
+      "Mapping saved successfully.",
+      "success"
     );
 
-    window.scrollTo({
-      top: 0,
-      behavior: 'smooth'
-    });
-  }
+    $("mappingForm").reset();
+    $("mappingId").value = "";
+    $("formTitle").textContent = "＋ Add tracking mapping";
 
-  // DELETE SHIPMENT
-  async function deleteShipment(id) {
-    const shipment = shipments.find(
-      (item) => String(item.id) === String(id)
+    await load();
+
+  } catch (error) {
+    setMessage("formMsg", error.message, "error");
+
+  } finally {
+    button.disabled = false;
+    button.textContent = "Save Mapping";
+  }
+});
+
+// CLEAR FORM
+$("clearBtn").addEventListener("click", () => {
+  $("mappingForm").reset();
+  $("mappingId").value = "";
+  $("formTitle").textContent = "＋ Add tracking mapping";
+  setMessage("formMsg", "");
+});
+
+// REFRESH AND SEARCH
+$("refreshBtn").addEventListener("click", load);
+$("mappingSearch").addEventListener("input", render);
+
+// SAFE HTML TEXT
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+// PASSWORD RECOVERY SESSION
+function readRecoverySession() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const token = hash.get("access_token");
+  const type = hash.get("type");
+
+  if (token && type === "recovery") {
+    session = { access_token: token };
+
+    history.replaceState(
+      null,
+      "",
+      location.pathname + "?mode=recovery"
     );
 
-    if (!shipment) return;
+    showPanel("recoveryPanel");
+    setMessage(
+      "recoveryMsg",
+      "Recovery link verified. Enter your new password."
+    );
 
-    if (!window.confirm(
-      'Delete bill ' + shipment.bill_no +
-      ' and its complete tracking history?'
-    )) {
-      return;
-    }
-
-    try {
-      await adminRequest(
-        'admin-delete',
-        'POST',
-        { id }
-      );
-
-      if ($('shipmentId').value === String(id)) {
-        clearShipmentForm();
-      }
-
-      await loadShipments();
-
-    } catch (error) {
-      window.alert('Delete nahi hua: ' + error.message);
-    }
+    return true;
   }
 
-  // REFRESH AND SEARCH
-  $('refreshBtn').addEventListener(
-    'click',
-    loadShipments
+  return false;
+}
+
+// INITIAL PAGE
+if (!readRecoverySession()) {
+  const mode = new URLSearchParams(location.search).get("mode");
+
+  showPanel(
+    mode === "recovery" ? "recoveryPanel" : "loginPanel"
   );
 
-  $('shipmentSearch').addEventListener(
-    'input',
-    renderShipments
-  );
-
-  // SUPABASE PASSWORD RECOVERY LINK
-  function readRecoverySession() {
-    const hash = new URLSearchParams(
-      window.location.hash.replace(/^#/, '')
+  if (mode === "recovery") {
+    setMessage(
+      "recoveryMsg",
+      "Recovery link detected. Enter your new password."
     );
-
-    const error =
-      hash.get('error_description') ||
-      hash.get('error');
-
-    if (error) {
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname + window.location.search
-      );
-
-      showPanel(
-        'loginPanel',
-        error.replace(/\+/g, ' '),
-        'error'
-      );
-
-      return true;
-    }
-
-    const token = hash.get('access_token');
-
-    if (
-      token &&
-      hash.get('type') === 'recovery'
-    ) {
-      session = {
-        access_token: token
-      };
-
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname + '?mode=recovery'
-      );
-
-      showPanel(
-        'recoveryPanel',
-        'Recovery link verified. Ab naya password set karein.'
-      );
-
-      return true;
-    }
-
-    return false;
   }
-
-  // INITIAL PAGE
-  const mode = new URLSearchParams(
-    window.location.search
-  ).get('mode');
-
-  if (!readRecoverySession()) {
-    if (mode === 'recovery') {
-      showPanel(
-        'recoveryPanel',
-        'Recovery link detected. Agar link valid hai to naya password set karein.'
-      );
-    } else {
-      showPanel('loginPanel');
-    }
-  }
-
-})();
+}
