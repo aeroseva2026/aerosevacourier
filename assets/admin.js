@@ -1,330 +1,243 @@
 
 
-/* =====================================================
-   AERO SEVA INTERNATIONAL COURIER & CARGO
-   ADMIN MAPPING PANEL
-   Compatible with current Netlify API and Supabase
-   File: assets/admin.js
-===================================================== */
-
+/* Aero Seva International Courier & Cargo - Admin Mapping Panel
+ * Compatible with the current admin/index.html and netlify/functions/api.js.
+ * Admins map: Aero Seva Bill Number -> Courier Partner -> Courier AWB.
+ * Never place Supabase keys or secrets in this browser file.
+ */
 (() => {
   'use strict';
 
-  const $ = id => document.getElementById(id);
-
-  const API = '/.netlify/functions/api';
-
-  let accessToken = '';
-  let recoveryToken = '';
-  let mappings = [];
-  let busy = false;
+  const $ = (id) => document.getElementById(id);
+  const API_URL = '/.netlify/functions/api';
+  const ADMIN_EMAIL_KEY = 'aeroSevaAdminEmail';
 
   const authArea = $('authArea');
   const dashboard = $('dashboard');
-
   const loginPanel = $('loginPanel');
   const signupPanel = $('signupPanel');
   const forgotPanel = $('forgotPanel');
   const recoveryPanel = $('recoveryPanel');
-
   const loginForm = $('loginForm');
   const signupForm = $('signupForm');
   const forgotForm = $('forgotForm');
   const recoveryForm = $('recoveryForm');
   const mappingForm = $('mappingForm');
-
   const mappingRows = $('mappingRows');
 
-  // Check that the correct admin HTML is installed.
-  const required = [
-    authArea, dashboard, loginPanel, signupPanel,
-    forgotPanel, recoveryPanel, loginForm, signupForm,
-    forgotForm, recoveryForm, mappingForm, mappingRows,
-    $('email'), $('password'), $('bill'), $('carrier'),
-    $('awb'), $('mappingId'), $('loginMsg'),
-    $('signupMsg'), $('forgotMsg'), $('recoveryMsg'),
-    $('formMsg'), $('mappingSearch'), $('totalCount'),
-    $('logoutBtn'), $('clearBtn'), $('refreshBtn')
+  const requiredElements = [
+    authArea, dashboard, loginPanel, signupPanel, forgotPanel, recoveryPanel,
+    loginForm, signupForm, forgotForm, recoveryForm, mappingForm, mappingRows,
+    $('email'), $('password'), $('signupEmail'), $('signupPassword'),
+    $('forgotEmail'), $('newPassword'), $('confirmPassword'), $('recoveryMsg'),
+    $('loginMsg'), $('signupMsg'), $('forgotMsg'), $('logoutBtn'), $('mappingId'),
+    $('bill'), $('carrier'), $('awb'), $('formTitle'), $('formMsg'), $('clearBtn'),
+    $('refreshBtn'), $('mappingSearch'), $('totalCount')
   ];
 
-  if (required.some(element => !element)) {
-    console.error(
-      'Aero Seva Admin: HTML elements are missing. Please use the matching admin/index.html.'
-    );
+  if (requiredElements.some((element) => !element)) {
+    console.error('Aero Seva Admin: admin/index.html is missing one or more required elements.');
     return;
   }
 
-  // -----------------------------------------------------
-  // COURIER PARTNER INPUT
-  // -----------------------------------------------------
+  let accessToken = '';
+  let mappings = [];
+  let isBusy = false;
 
-  // Convert the fixed dropdown into a searchable,
-  // manually editable courier partner field.
+  // Allow typing any courier partner, with common courier suggestions.
+  const oldCarrier = $('carrier');
 
-  let carrier = $('carrier');
+  if (oldCarrier.tagName === 'SELECT') {
+    const options = Array.from(oldCarrier.options)
+      .map((option) => option.value || option.textContent.trim())
+      .filter((value) => value && value !== 'Select courier partner');
 
-  if (carrier.tagName === 'SELECT') {
-    const input = document.createElement('input');
+    const carrierInput = document.createElement('input');
+    carrierInput.type = 'text';
+    carrierInput.id = 'carrier';
+    carrierInput.name = 'carrier';
+    carrierInput.required = true;
+    carrierInput.maxLength = 40;
+    carrierInput.placeholder = 'Type or select courier partner';
+    carrierInput.setAttribute('list', 'aeroCourierOptions');
 
-    input.id = 'carrier';
-    input.name = carrier.name || 'carrier';
-    input.required = true;
-    input.maxLength = 40;
-    input.placeholder = 'Select or type courier partner';
-    input.setAttribute('list', 'courierSuggestions');
-    input.autocomplete = 'off';
+    const list = document.createElement('datalist');
+    list.id = 'aeroCourierOptions';
 
-    carrier.parentNode.replaceChild(input, carrier);
-    carrier = input;
+    [...new Set([
+      ...options, 'UPS', 'FedEx', 'DHL', 'Aramex',
+      'India Post', 'Speed Post', 'Astha', 'SSSI',
+      '7 CEPL', 'M5C', 'DTDC', 'Blue Dart', 'Other'
+    ])].forEach((name) => {
+      const option = document.createElement('option');
+      option.value = name;
+      list.appendChild(option);
+    });
+
+    oldCarrier.replaceWith(carrierInput);
+    carrierInput.after(list);
   }
 
-  const courierList = document.createElement('datalist');
-  courierList.id = 'courierSuggestions';
-
-  [
-    'UPS',
-    'FedEx',
-    'DHL',
-    'Aramex',
-    'India Post',
-    'Speed Post',
-    'Astha',
-    'SSSI',
-    '7 CEPL',
-    'M5C',
-    'DTDC',
-    'Blue Dart',
-    'Other'
-  ].forEach(name => {
-    const option = document.createElement('option');
-    option.value = name;
-    courierList.appendChild(option);
-  });
-
-  document.body.appendChild(courierList);
-  carrier.setAttribute('list', 'courierSuggestions');
-
-  // -----------------------------------------------------
-  // GENERAL HELPERS
-  // -----------------------------------------------------
-
-  function message(id, text, type = '') {
+  function setMessage(id, message, type) {
     const element = $(id);
     if (!element) return;
 
-    element.textContent = text || '';
-    element.className = 'form-message';
-
-    if (type) element.classList.add(type);
+    element.textContent = message || '';
+    element.className = 'form-message' + (type ? ' ' + type : '');
   }
 
-  function setBusy(button, state, text = '') {
+  function setButtonBusy(button, busy, busyLabel) {
     if (!button) return;
 
-    if (state) {
-      button.dataset.oldText = button.textContent;
+    if (busy) {
+      if (!button.dataset.originalLabel) {
+        button.dataset.originalLabel = button.textContent;
+      }
+
       button.disabled = true;
 
-      if (text) button.textContent = text;
+      if (busyLabel) {
+        button.textContent = busyLabel;
+      }
     } else {
       button.disabled = false;
 
-      if (button.dataset.oldText) {
-        button.textContent = button.dataset.oldText;
-        delete button.dataset.oldText;
+      if (button.dataset.originalLabel) {
+        button.textContent = button.dataset.originalLabel;
       }
+
+      delete button.dataset.originalLabel;
     }
   }
 
-  function getRecoveryRedirect() {
-    return window.location.origin + '/admin/';
-  }
+  async function apiRequest(action, method, payload, token) {
+    const headers = { Accept: 'application/json' };
 
-  // -----------------------------------------------------
-  // NETLIFY API REQUEST
-  // -----------------------------------------------------
-
-  async function apiRequest(
-    action,
-    method = 'GET',
-    data = undefined,
-    token = accessToken
-  ) {
-    const url = API + '?action=' + encodeURIComponent(action);
-
-    const headers = {
-      Accept: 'application/json'
-    };
-
-    if (data !== undefined) {
+    if (payload !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
 
-    if (token) {
-      headers.Authorization = 'Bearer ' + token;
+    const bearer = token === undefined ? accessToken : token;
+
+    if (bearer) {
+      headers.Authorization = 'Bearer ' + bearer;
     }
 
     let response;
 
     try {
-      response = await fetch(url, {
-        method,
-        headers,
-        body: data === undefined
-          ? undefined
-          : JSON.stringify(data),
-        cache: 'no-store'
-      });
+      response = await fetch(
+        API_URL + '?action=' + encodeURIComponent(action),
+        {
+          method: method || 'GET',
+          headers,
+          body: payload === undefined ? undefined : JSON.stringify(payload),
+          cache: 'no-store'
+        }
+      );
     } catch (error) {
       throw new Error(
-        'Unable to connect to Aero Seva server. Please check your internet connection.'
+        'Server se connection nahi ho paaya. Internet check karke dobara koshish karein.'
       );
     }
 
     const raw = await response.text();
-
-    let result = {};
+    let result;
 
     try {
       result = raw ? JSON.parse(raw) : {};
     } catch (error) {
       throw new Error(
-        'Server returned an invalid response. Please check Netlify deployment.'
+        'Server ka response samajh nahi aaya (HTTP ' +
+        response.status +
+        '). Netlify API deployment check karna hoga.'
       );
     }
 
-    if (!response.ok) {
-      const errorMessage =
+    if (!response.ok || result.ok === false) {
+      const message =
         result.message ||
         result.error ||
-        'Request failed. HTTP ' + response.status;
+        'Request failed (HTTP ' + response.status + ').';
 
-      if (response.status === 401) {
+      if (
+        response.status === 401 ||
+        /session is invalid|please sign in again/i.test(message)
+      ) {
         accessToken = '';
       }
 
-      throw new Error(errorMessage);
+      throw new Error(message);
     }
 
     return result;
   }
 
-  // -----------------------------------------------------
-  // AUTHENTICATION PANELS
-  // -----------------------------------------------------
-
-  function showAuthPanel(panelName) {
-    [
-      loginPanel,
-      signupPanel,
-      forgotPanel,
-      recoveryPanel
-    ].forEach(panel => {
-      panel.hidden = true;
-    });
-
-    const selected = $(panelName);
-
-    if (selected) selected.hidden = false;
-  }
-
-  document.querySelectorAll('[data-show]').forEach(button => {
-    button.addEventListener('click', () => {
-      const panel = button.dataset.show;
-      showAuthPanel(panel);
-    });
-  });
-
-  function showLogin(text = '', type = '') {
-    dashboard.hidden = true;
+  function showAuthPanel(panel, message, type) {
     authArea.hidden = false;
+    dashboard.hidden = true;
 
-    showAuthPanel('loginPanel');
-    message('loginMsg', text, type);
+    [loginPanel, signupPanel, forgotPanel, recoveryPanel].forEach((item) => {
+      item.hidden = item !== panel;
+    });
+
+    if (panel === loginPanel) {
+      setMessage('loginMsg', message || '', type);
+    }
+
+    if (panel === signupPanel) {
+      setMessage('signupMsg', message || '', type);
+    }
+
+    if (panel === forgotPanel) {
+      setMessage('forgotMsg', message || '', type);
+    }
+
+    if (panel === recoveryPanel) {
+      setMessage('recoveryMsg', message || '', type);
+    }
   }
 
   function showDashboard() {
     authArea.hidden = true;
     dashboard.hidden = false;
-
     loadMappings();
   }
 
-  // -----------------------------------------------------
-  // PASSWORD RECOVERY LINK
-  // -----------------------------------------------------
+  // Login, signup and forgot-password panel navigation.
+  document.querySelectorAll('[data-show]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const target = $(button.getAttribute('data-show'));
 
-  function detectRecoveryLink() {
-    const params = new URLSearchParams(
-      window.location.hash.replace(/^#/, '')
-    );
+      if (target) {
+        showAuthPanel(target);
+      }
+    });
+  });
 
-    const token = params.get('access_token');
-    const type = params.get('type');
-    const error = params.get('error_description') ||
-                  params.get('error');
-
-    if (error) {
-      history.replaceState(
-        null,
-        '',
-        window.location.pathname + window.location.search
-      );
-
-      showLogin(
-        decodeURIComponent(error.replace(/\+/g, ' ')),
-        'error'
-      );
-
-      return true;
-    }
-
-    if (type === 'recovery' && token) {
-      recoveryToken = token;
-
-      showAuthPanel('recoveryPanel');
-
-      message(
-        'recoveryMsg',
-        'Recovery link verified. Enter your new password.',
-        'success'
-      );
-
-      return true;
-    }
-
-    return false;
-  }
-
-  // -----------------------------------------------------
   // ADMIN LOGIN
-  // -----------------------------------------------------
-
-  loginForm.addEventListener('submit', async event => {
+  loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (isBusy) return;
 
     const email = $('email').value.trim().toLowerCase();
     const password = $('password').value;
 
     if (!email || !password) {
-      message(
+      return setMessage(
         'loginMsg',
-        'Please enter your email and password.',
+        'Admin email aur password dono bharein.',
         'error'
       );
-      return;
     }
 
-    const button = loginForm.querySelector(
-      'button[type="submit"]'
-    );
+    isBusy = true;
 
-    busy = true;
-    setBusy(button, true, 'Signing in...');
+    const button = loginForm.querySelector('button[type="submit"]');
 
-    message('loginMsg', 'Verifying admin account...');
+    setButtonBusy(button, true, 'Signing in...');
+    setMessage('loginMsg', 'Secure login ho raha hai...');
 
     try {
       const result = await apiRequest(
@@ -335,59 +248,59 @@
       );
 
       accessToken =
-        result.session?.access_token ||
-        result.access_token ||
-        '';
+        result.session && result.session.access_token
+          ? result.session.access_token
+          : result.access_token;
 
       if (!accessToken) {
         throw new Error(
-          'Login succeeded but access token was not returned.'
+          'Login response mein access token nahi mila. Netlify API function check karna hoga.'
         );
       }
 
+      try {
+        localStorage.setItem(ADMIN_EMAIL_KEY, email);
+      } catch (_) {}
+
       $('password').value = '';
 
-      message('loginMsg', '');
       showDashboard();
 
     } catch (error) {
-      message('loginMsg', error.message, 'error');
-
+      setMessage(
+        'loginMsg',
+        error.message || 'Login nahi ho paaya.',
+        'error'
+      );
     } finally {
-      busy = false;
-      setBusy(button, false);
+      isBusy = false;
+      setButtonBusy(button, false);
     }
   });
 
-  // -----------------------------------------------------
   // CREATE ADMIN ACCOUNT
-  // -----------------------------------------------------
-
-  signupForm.addEventListener('submit', async event => {
+  signupForm.addEventListener('submit', async (event) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (isBusy) return;
 
     const email = $('signupEmail').value.trim().toLowerCase();
     const password = $('signupPassword').value;
 
     if (password.length < 8) {
-      message(
+      return setMessage(
         'signupMsg',
-        'Password must contain at least 8 characters.',
+        'Password kam se kam 8 characters ka hona chahiye.',
         'error'
       );
-      return;
     }
 
-    const button = signupForm.querySelector(
-      'button[type="submit"]'
-    );
+    isBusy = true;
 
-    busy = true;
-    setBusy(button, true, 'Creating account...');
+    const button = signupForm.querySelector('button[type="submit"]');
 
-    message('signupMsg', 'Submitting account request...');
+    setButtonBusy(button, true, 'Creating account...');
+    setMessage('signupMsg', 'Account request submit ho rahi hai...');
 
     try {
       const result = await apiRequest(
@@ -396,53 +309,42 @@
         {
           email,
           password,
-          redirectTo: getRecoveryRedirect()
+          redirectTo: window.location.origin + '/admin/'
         },
         ''
       );
 
-      message(
+      signupForm.reset();
+
+      setMessage(
         'signupMsg',
         result.message ||
-        'Account request submitted. Check your email.',
+          'Account request submit ho gayi. Email inbox/spam check karein.',
         'success'
       );
 
-      signupForm.reset();
-
     } catch (error) {
-      message('signupMsg', error.message, 'error');
-
+      setMessage('signupMsg', error.message, 'error');
     } finally {
-      busy = false;
-      setBusy(button, false);
+      isBusy = false;
+      setButtonBusy(button, false);
     }
   });
 
-  // -----------------------------------------------------
   // FORGOT PASSWORD
-  // -----------------------------------------------------
-
-  forgotForm.addEventListener('submit', async event => {
+  forgotForm.addEventListener('submit', async (event) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (isBusy) return;
 
     const email = $('forgotEmail').value.trim().toLowerCase();
 
-    if (!email) {
-      message('forgotMsg', 'Enter your admin email.', 'error');
-      return;
-    }
+    isBusy = true;
 
-    const button = forgotForm.querySelector(
-      'button[type="submit"]'
-    );
+    const button = forgotForm.querySelector('button[type="submit"]');
 
-    busy = true;
-    setBusy(button, true, 'Sending...');
-
-    message('forgotMsg', 'Sending recovery email...');
+    setButtonBusy(button, true, 'Sending link...');
+    setMessage('forgotMsg', 'Recovery email bheji ja rahi hai...');
 
     try {
       const result = await apiRequest(
@@ -450,173 +352,195 @@
         'POST',
         {
           email,
-          redirectTo: getRecoveryRedirect()
+          redirectTo: window.location.origin + '/admin/'
         },
         ''
       );
 
-      message(
+      setMessage(
         'forgotMsg',
         result.message ||
-        'Recovery email sent if the account is registered.',
+          'Agar account approved aur registered hai, recovery link email par bhej diya gaya hai.',
         'success'
       );
 
     } catch (error) {
-      message('forgotMsg', error.message, 'error');
-
+      setMessage('forgotMsg', error.message, 'error');
     } finally {
-      busy = false;
-      setBusy(button, false);
+      isBusy = false;
+      setButtonBusy(button, false);
     }
   });
 
-  // -----------------------------------------------------
-  // UPDATE PASSWORD
-  // -----------------------------------------------------
+  // CHECK SUPABASE PASSWORD RECOVERY LINK
+  function checkRecoveryLink() {
+    if (!window.location.hash || window.location.hash.length < 2) {
+      return false;
+    }
 
-  recoveryForm.addEventListener('submit', async event => {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+
+    const error =
+      params.get('error_description') ||
+      params.get('error');
+
+    const type = params.get('type');
+    const token = params.get('access_token');
+
+    if (error) {
+      showAuthPanel(
+        loginPanel,
+        error.replace(/\+/g, ' '),
+        'error'
+      );
+
+      return true;
+    }
+
+    if (type === 'recovery' && token) {
+      accessToken = token;
+
+      showAuthPanel(
+        recoveryPanel,
+        'Recovery link verified. Ab naya password set karein.'
+      );
+
+      return true;
+    }
+
+    return false;
+  }
+
+  // UPDATE PASSWORD
+  recoveryForm.addEventListener('submit', async (event) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (isBusy) return;
 
     const password = $('newPassword').value;
     const confirmPassword = $('confirmPassword').value;
 
     if (password.length < 8) {
-      message(
+      return setMessage(
         'recoveryMsg',
-        'Password must contain at least 8 characters.',
+        'Password kam se kam 8 characters ka hona chahiye.',
         'error'
       );
-      return;
     }
 
     if (password !== confirmPassword) {
-      message(
+      return setMessage(
         'recoveryMsg',
-        'Both passwords do not match.',
+        'Dono password ek jaise nahi hain.',
         'error'
       );
-      return;
     }
 
-    if (!recoveryToken) {
-      message(
+    if (!accessToken) {
+      return setMessage(
         'recoveryMsg',
-        'Recovery session expired. Request a new recovery email.',
+        'Recovery session expire ho gayi. Naya recovery link mangwayein.',
         'error'
       );
-      return;
     }
 
-    const button = recoveryForm.querySelector(
-      'button[type="submit"]'
-    );
+    isBusy = true;
 
-    busy = true;
-    setBusy(button, true, 'Updating password...');
+    const button = recoveryForm.querySelector('button[type="submit"]');
+
+    setButtonBusy(button, true, 'Updating password...');
+    setMessage('recoveryMsg', 'Password update ho raha hai...');
 
     try {
       await apiRequest(
         'update-password',
         'POST',
         { password },
-        recoveryToken
+        accessToken
       );
 
-      recoveryToken = '';
-
+      accessToken = '';
       recoveryForm.reset();
 
-      history.replaceState(
+      window.history.replaceState(
         null,
         '',
         window.location.pathname + window.location.search
       );
 
-      showLogin(
-        'Password updated successfully. Please sign in.',
+      showAuthPanel(
+        loginPanel,
+        'Password update ho gaya. Ab naye password se sign in karein.',
         'success'
       );
 
     } catch (error) {
-      message('recoveryMsg', error.message, 'error');
-
+      setMessage('recoveryMsg', error.message, 'error');
     } finally {
-      busy = false;
-      setBusy(button, false);
+      isBusy = false;
+      setButtonBusy(button, false);
     }
   });
 
-  // -----------------------------------------------------
-  // LOGOUT
-  // -----------------------------------------------------
-
-  $('logoutBtn').addEventListener('click', () => {
-    accessToken = '';
-    mappings = [];
-
-    $('password').value = '';
-
-    mappingRows.replaceChildren();
-
-    showLogin(
-      'You have been signed out successfully.',
-      'success'
-    );
-  });
-
-  // -----------------------------------------------------
-  // MAPPING FORM
-  // -----------------------------------------------------
-
-  function clearMappingForm() {
+  // RESET MAPPING FORM
+  function resetMappingForm() {
     mappingForm.reset();
 
     $('mappingId').value = '';
     $('formTitle').textContent = '＋ Add tracking mapping';
 
-    message('formMsg', '');
+    setMessage('formMsg', '');
   }
 
-  $('clearBtn').addEventListener(
-    'click',
-    clearMappingForm
-  );
+  $('clearBtn').addEventListener('click', resetMappingForm);
 
-  mappingForm.addEventListener('submit', async event => {
+  $('refreshBtn').addEventListener('click', loadMappings);
+
+  $('mappingSearch').addEventListener('input', renderMappings);
+
+  // LOGOUT
+  $('logoutBtn').addEventListener('click', () => {
+    accessToken = '';
+    mappings = [];
+
+    resetMappingForm();
+
+    showAuthPanel(
+      loginPanel,
+      'You have been signed out.',
+      'success'
+    );
+  });
+
+  // SAVE OR UPDATE BILL-TO-AWB MAPPING
+  mappingForm.addEventListener('submit', async (event) => {
     event.preventDefault();
 
-    if (busy) return;
+    if (isBusy) return;
 
     const payload = {
+      id: $('mappingId').value.trim() || undefined,
       bill_no: $('bill').value.trim(),
       carrier: $('carrier').value.trim(),
       awb: $('awb').value.trim()
     };
 
-    const id = $('mappingId').value.trim();
-
-    if (id) payload.id = id;
-
     if (!payload.bill_no || !payload.carrier || !payload.awb) {
-      message(
+      setMessage(
         'formMsg',
-        'Bill Number, Courier Partner and AWB Number are required.',
+        'Bill Number, Courier Partner aur AWB tino bharna zaroori hai.',
         'error'
       );
+
       return;
     }
 
-    const button = mappingForm.querySelector(
-      'button[type="submit"]'
-    );
+    isBusy = true;
 
-    busy = true;
-    setBusy(button, true, 'Saving mapping...');
+    const button = mappingForm.querySelector('button[type="submit"]');
 
-    message('formMsg', 'Saving mapping securely...');
+    setButtonBusy(button, true, 'Saving...');
+    setMessage('formMsg', 'Mapping save ho rahi hai...');
 
     try {
       await apiRequest(
@@ -625,32 +549,30 @@
         payload
       );
 
-      clearMappingForm();
+      resetMappingForm();
 
-      message(
+      setMessage(
         'formMsg',
-        'Mapping saved successfully.',
+        'Mapping successfully save ho gayi.',
         'success'
       );
 
       await loadMappings();
 
     } catch (error) {
-      message('formMsg', error.message, 'error');
-
+      setMessage('formMsg', error.message, 'error');
     } finally {
-      busy = false;
-      setBusy(button, false);
+      isBusy = false;
+      setButtonBusy(button, false);
     }
   });
 
-  // -----------------------------------------------------
-  // LOAD MAPPINGS FROM SUPABASE
-  // -----------------------------------------------------
-
+  // LOAD SAVED MAPPINGS
   async function loadMappings() {
+    if (!accessToken) return;
+
     mappingRows.innerHTML =
-      '<tr><td colspan="4">Loading saved mappings...</td></tr>';
+      '<tr><td colspan="4">Loading mappings...</td></tr>';
 
     try {
       const result = await apiRequest(
@@ -665,88 +587,65 @@
       renderMappings();
 
     } catch (error) {
-      mappingRows.replaceChildren();
+      mappingRows.innerHTML = '';
 
       const row = document.createElement('tr');
       const cell = document.createElement('td');
 
       cell.colSpan = 4;
-      cell.textContent = error.message;
+      cell.textContent =
+        error.message || 'Mappings load nahi ho paayi.';
 
       row.appendChild(cell);
       mappingRows.appendChild(row);
 
       if (
-        /session is invalid|sign in again|not authorized/i
-          .test(error.message)
+        /session is invalid|please sign in again|not authorized/i.test(error.message)
       ) {
         accessToken = '';
-        showLogin(
-          error.message + ' Please sign in again.',
+
+        showAuthPanel(
+          loginPanel,
+          error.message,
           'error'
         );
       }
     }
   }
 
-  $('refreshBtn').addEventListener(
-    'click',
-    loadMappings
-  );
-
-  // -----------------------------------------------------
-  // SAFE TABLE HELPERS
-  // -----------------------------------------------------
-
-  function makeCell(value) {
+  function addCell(row, value) {
     const cell = document.createElement('td');
+
     cell.textContent = value || '—';
+
+    row.appendChild(cell);
+
     return cell;
   }
 
-  function makeActionButton(label, className, callback) {
-    const button = document.createElement('button');
-
-    button.type = 'button';
-    button.className = className;
-    button.textContent = label;
-
-    button.addEventListener('click', callback);
-
-    return button;
-  }
-
-  // -----------------------------------------------------
-  // DISPLAY MAPPINGS
-  // -----------------------------------------------------
-
+  // DISPLAY, SEARCH AND EDIT MAPPINGS
   function renderMappings() {
-    const search = $('mappingSearch')
-      .value.trim().toLowerCase();
+    const query = $('mappingSearch').value.trim().toLowerCase();
 
-    const filtered = mappings.filter(item => {
-      return [
-        item.bill_no,
-        item.carrier,
-        item.awb
-      ].some(value =>
-        String(value || '').toLowerCase().includes(search)
-      );
-    });
+    const visible = mappings.filter((item) =>
+      [item.bill_no, item.carrier, item.awb].some((value) =>
+        String(value || '').toLowerCase().includes(query)
+      )
+    );
 
     $('totalCount').textContent = String(mappings.length);
 
     mappingRows.replaceChildren();
 
-    if (!filtered.length) {
+    if (!visible.length) {
       const row = document.createElement('tr');
       const cell = document.createElement('td');
 
       cell.colSpan = 4;
 
-      cell.textContent = search
+      cell.textContent = query
         ? 'No matching mappings found.'
-        : 'No mappings saved yet. Add your first mapping.';
+        : 'Abhi koi mapping save nahi hai.';
 
       row.appendChild(cell);
       mappingRows.appendChild(row);
@@ -754,93 +653,97 @@
       return;
     }
 
-    filtered.forEach(item => {
+    visible.forEach((item) => {
       const row = document.createElement('tr');
 
-      row.appendChild(makeCell(item.bill_no));
-      row.appendChild(makeCell(item.carrier));
-      row.appendChild(makeCell(item.awb));
+      addCell(row, item.bill_no);
+      addCell(row, item.carrier);
+      addCell(row, item.awb);
 
       const actions = document.createElement('td');
-      actions.className = 'table-actions';
 
       // EDIT
-      const editButton = makeActionButton(
-        'Edit',
-        'text-btn',
-        () => {
-          $('mappingId').value = item.id || '';
-          $('bill').value = item.bill_no || '';
-          $('carrier').value = item.carrier || '';
-          $('awb').value = item.awb || '';
+      const edit = document.createElement('button');
 
-          $('formTitle').textContent =
-            'Edit tracking mapping';
+      edit.type = 'button';
+      edit.className = 'link-button';
+      edit.textContent = 'Edit';
 
-          message(
-            'formMsg',
-            'Editing bill number ' + item.bill_no
-          );
+      edit.addEventListener('click', () => {
+        $('mappingId').value = item.id || '';
+        $('bill').value = item.bill_no || '';
+        $('carrier').value = item.carrier || '';
+        $('awb').value = item.awb || '';
 
-          $('bill').focus();
+        $('formTitle').textContent = 'Edit tracking mapping';
 
-          window.scrollTo({
-            top: 0,
-            behavior: 'smooth'
-          });
-        }
-      );
+        setMessage(
+          'formMsg',
+          'Bill ' + (item.bill_no || '') +
+            ' edit kar rahe hain. Changes karke Save Mapping dabayein.'
+        );
+
+        $('bill').focus();
+
+        window.scrollTo({
+          top: 0,
+          behavior: 'smooth'
+        });
+      });
 
       // DELETE
-      const deleteButton = makeActionButton(
-        'Delete',
-        'text-btn danger',
-        async () => {
-          if (!item.id) {
-            alert('Mapping ID is missing.');
-            return;
-          }
+      const remove = document.createElement('button');
 
-          const confirmed = window.confirm(
-            'Delete mapping for bill number ' +
-            item.bill_no + '?'
+      remove.type = 'button';
+      remove.className = 'link-button';
+      remove.textContent = 'Delete';
+      remove.style.marginLeft = '12px';
+
+      remove.addEventListener('click', async () => {
+        if (!item.id) {
+          return alert(
+            'Is mapping ka record ID nahi mila, delete nahi kar sakte.'
+          );
+        }
+
+        if (
+          !window.confirm(
+            'Bill number ' + item.bill_no +
+            ' ki mapping delete karni hai?'
+          )
+        ) {
+          return;
+        }
+
+        remove.disabled = true;
+
+        try {
+          await apiRequest(
+            'admin-delete-mapping',
+            'POST',
+            { id: item.id }
           );
 
-          if (!confirmed) return;
-
-          deleteButton.disabled = true;
-
-          try {
-            await apiRequest(
-              'admin-delete-mapping',
-              'POST',
-              { id: item.id }
-            );
-
-            if ($('mappingId').value === item.id) {
-              clearMappingForm();
-            }
-
-            await loadMappings();
-
-            message(
-              'formMsg',
-              'Mapping deleted successfully.',
-              'success'
-            );
-
-          } catch (error) {
-            alert(
-              'Could not delete mapping: ' +
-              error.message
-            );
-
-            deleteButton.disabled = false;
+          if ($('mappingId').value === item.id) {
+            resetMappingForm();
           }
-        }
-      );
 
-      actions.append(editButton, deleteButton);
+          await loadMappings();
+
+          setMessage(
+            'formMsg',
+            'Mapping delete ho gayi.',
+            'success'
+          );
+
+        } catch (error) {
+          alert('Delete nahi hua: ' + error.message);
+
+          remove.disabled = false;
+        }
+      });
+
+      actions.append(edit, remove);
 
       row.appendChild(actions);
 
@@ -848,17 +751,18 @@
     });
   }
 
-  $('mappingSearch').addEventListener(
-    'input',
-    renderMappings
-  );
+  // Remember email only. Never save the password in browser storage.
+  try {
+    const savedEmail = localStorage.getItem(ADMIN_EMAIL_KEY);
 
-  // -----------------------------------------------------
-  // START ADMIN PANEL
-  // -----------------------------------------------------
+    if (savedEmail) {
+      $('email').value = savedEmail;
+    }
+  } catch (_) {}
 
-  if (!detectRecoveryLink()) {
-    showLogin();
+  // Start on login screen, unless this is a password recovery link.
+  if (!checkRecoveryLink()) {
+    showAuthPanel(loginPanel);
   }
 
 })();
